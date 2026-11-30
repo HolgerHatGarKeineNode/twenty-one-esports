@@ -107,6 +107,24 @@ test('a participant waiting for their cup match sees it in the header, first in 
         ->assertDontSee('data-test="cup-banner"', false);
 });
 
+test('a drawn match waits under "Upcoming" until its tournament starts, not as "your match" now', function () {
+    [$cup, , $first] = findableCupMatch();
+    // The Blockli Cup case (user, 2026-11-30): drawn and running, but the start is still 21 hours ahead.
+    $cup->forceFill(['starts_at' => now()->addHours(21)])->save();
+
+    expect(app(CupMatchNow::class)->for($first))->toBeNull();
+
+    $this->actingAs($first)->get(route('home'))->assertOk()
+        ->assertDontSee('data-test="cup-badge"', false)
+        ->assertDontSee('data-test="dock-cup"', false)
+        ->assertDontSee('data-test="cup-banner"', false);
+
+    $this->travelTo(now()->addHours(21)->addMinute());
+    request()->attributes->remove('cup-match-now.'.$first->id);
+
+    expect(app(CupMatchNow::class)->for($first))->toMatchArray(['state' => 'waiting']);
+});
+
 test('a live cup game turns the badge, the dock entry and the banner to "play now", on every page but its own board', function () {
     [, $match, $white, $black] = findableCupMatch();
     $invites = app(ChessInvites::class);
