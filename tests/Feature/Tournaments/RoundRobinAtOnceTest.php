@@ -1,12 +1,15 @@
 <?php
 
+use App\Enums\BoardGameStatus;
 use App\Enums\TournamentFormat;
 use App\Enums\TournamentResultsMode;
 use App\Enums\TournamentStatus;
 use App\Models\Admin;
+use App\Models\BoardGame;
 use App\Models\Tournament;
 use App\Models\TournamentParticipant;
 use App\Models\User;
+use App\Support\Board\BoardGameService;
 use App\Support\Tournaments\Estimator;
 use App\Support\Tournaments\FormatOptions;
 use App\Support\Tournaments\GameProfile;
@@ -99,6 +102,28 @@ test('correspondence, round by round: one game starts, the later rounds of its p
 
     $this->get(route('tournaments.show', atOnceRoundRobin('correspondence')))->assertOk()
         ->assertSee('all at once: every game starts right away');
+});
+
+test('correspondence, round by round: a resigned game starts the next game of the players who are free now, and that one the last', function () {
+    $tournament = atOnceRoundRobin('correspondence', ['atOnce' => false]);
+    $first = BoardGame::query()->sole();
+
+    expect(atOnceStarted($tournament))->toBe([1, 2]);
+
+    // The real end of a correspondence board game: the service ends it and, after its commit, tells the runner.
+    app(BoardGameService::class)->resign($first, User::query()->findOrFail($first->black_id));
+
+    expect(atOnceStarted($tournament))->toBe([2, 1])
+        ->and(BoardGame::query()->count())->toBe(2);
+
+    $second = BoardGame::query()->whereKeyNot($first->id)->sole();
+    expect($second->status)->toBe(BoardGameStatus::Active);
+
+    app(BoardGameService::class)->resign($second, User::query()->findOrFail($second->black_id));
+
+    expect(atOnceStarted($tournament))->toBe([3, 0])
+        ->and(BoardGame::query()->count())->toBe(3)
+        ->and(BoardGame::query()->where('status', BoardGameStatus::Active)->count())->toBe(1);
 });
 
 test('live play is one after another whatever is stored, and shows no choice; a director opens the rounds himself', function () {
