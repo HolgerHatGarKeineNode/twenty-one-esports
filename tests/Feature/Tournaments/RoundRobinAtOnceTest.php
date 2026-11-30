@@ -97,7 +97,8 @@ test('correspondence, round by round: one game starts, the later rounds of its p
         ->and(TournamentMatchMaker::queuesRounds($tournament, $tournament->stages()->firstOrFail()))->toBeTrue();
 
     $page = $this->get(route('tournaments.show', $tournament))->assertOk();
-    $page->assertSee('round by round: the next game once both players are done with their earlier ones')
+    $page->assertSee('data-fact="at-once"', false)
+        ->assertSee('round by round: the next game once both players are done with their earlier ones')
         ->assertSee('data-test="queued"', false);
 
     $this->get(route('tournaments.show', atOnceRoundRobin('correspondence')))->assertOk()
@@ -130,7 +131,7 @@ test('live play is one after another whatever is stored, and shows no choice; a 
     expect(atOnceStarted(atOnceRoundRobin('blitz', ['atOnce' => true])))->toBe([1, 2])
         ->and(atOnceStarted(atOnceRoundRobin('correspondence', ['atOnce' => false], TournamentResultsMode::Director))[1])->toBe(0);
 
-    $this->get(route('tournaments.show', atOnceRoundRobin('blitz')))->assertOk()->assertDontSee('data-test="fact-at-once"', false)->assertDontSee('Games of the rounds');
+    $this->get(route('tournaments.show', atOnceRoundRobin('blitz')))->assertOk()->assertDontSee('data-fact="at-once"', false)->assertDontSee('Games of the rounds');
 });
 
 test('the plan: round by round takes a slot per round and has nobody play too many games at once', function () {
