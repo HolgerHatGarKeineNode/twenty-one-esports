@@ -7,7 +7,7 @@
  * line (tests/js/chatFollow.test.mjs).
  */
 test('the game chat keeps to its newest line and every older line stays in reach', function () {
-    nodeTest('tests/js/chatFollow.test.mjs', 4);
+    nodeTest('tests/js/chatFollow.test.mjs', 5);
 });
 
 test('the game chat\'s message list is a scroll box that does not push lines out of reach', function () {

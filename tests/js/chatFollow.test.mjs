@@ -100,6 +100,22 @@ test('the reader\'s own message brings the list to the end, also from older line
     assert.equal(box.scrollTop, 800);
 });
 
+test('a resize while the list shows keeps the reader who scrolled up where they read', () => {
+    const box = list({ clientHeight: 0, scrollHeight: 0 });
+    const { made, Observer } = observer();
+    followEnd(box, { Observer });
+
+    // The sheet opens at the newest line; the reader scrolls up.
+    Object.assign(box, { clientHeight: 300, scrollHeight: 1000 });
+    made.callback();
+    box.scrollBy(-400);
+
+    // The list stays shown and changes size (a line wraps anew): no reopen, so no jump to the end.
+    box.scrollHeight = 1040;
+    made.callback();
+    assert.equal(box.scrollTop, 300);
+});
+
 test('the closed sheet opens at the newest line, wherever the reader left it', () => {
     const box = list({ clientHeight: 0, scrollHeight: 0 });
     const { made, Observer } = observer();

@@ -514,6 +514,25 @@ test('the dock keeps a game on the player, however many newer games wait behind 
         ->and($items->keys()->first())->toBe('board-'.$mine->id);
 });
 
+test('the dock reads the games on the player first, even past its cap of running games', function () {
+    $anna = correspondencePlayer();
+
+    // Anna's own move, in the oldest game of all.
+    $mine = correspondenceGame($anna, correspondencePlayer());
+
+    // More newer games than the dock reads, all waiting for the opponent: by newest id alone, hers would be cut off.
+    $waiting = correspondenceGame($anna, correspondencePlayer());
+    $waiting->update(['turn' => 'b']);
+    foreach (range(1, OpenMatches::GAME_LIMIT) as $ignored) {
+        $waiting->replicate()->save();
+    }
+
+    $items = app(OpenMatches::class)->for($anna)->keyBy('key');
+
+    expect($items->filter(fn ($item) => $item->kind === 'board')->count())->toBe(OpenMatches::GAME_LIMIT)
+        ->and($items->get('board-'.$mine->id)?->phase)->toBe('your_move');
+});
+
 test('the correspondence page offers rated only while it is open, and names the fix when the two do not list each other', function () {
     correspondenceSeason();
     [$anna, $bert] = [correspondencePlayer(), correspondencePlayer()];

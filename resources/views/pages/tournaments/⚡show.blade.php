@@ -645,7 +645,7 @@ new #[Layout('layouts::app', ['section' => 'tournaments', 'realtime' => true, 's
             ...($openEnd === null ? [['clock', __('Planned duration'), __('about :duration', ['duration' => Estimator::format($tournament->plannedDuration(), $profile)]), 'duration']] : []),
             // A correspondence round-robin table starts its games at once or round by round, as the organizer chose
             // (FormatOptions::$atOnce; DerCaddy, 2026-11-26). Live play and a director's tournament have no choice.
-            ...($profile->allAtOnce && ! $tournament->isDirectorMode() && ($tournament->format === TournamentFormat::RoundRobin || ($tournament->format === TournamentFormat::TwoStage && $options->groupStage === 'round-robin'))
+            ...($profile->allAtOnce && ! $tournament->isDirectorMode() && Estimator::isTable($tournament->format, $options)
                 ? [['calendar', __('Games of the rounds'), $options->atOnce ? __('all at once: every game starts right away') : __('round by round: the next game once both players are done with their earlier ones'), 'at-once']] : []),
             [$tournament->on_site ? 'home' : 'wifi', __('Where'), $tournament->on_site ? __('On site').', '.trans_choice(':count station|:count stations', (int) $tournament->stations) : __('Online'), 'where'],
             ['shield-check', __('Results'), match (true) {
