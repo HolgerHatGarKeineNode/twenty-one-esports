@@ -175,6 +175,8 @@ test('on a phone the cup badge gives way to the chip when it leads to the game o
 test('on a game page of its own tournament the waiting badge stays in a phone header: it gives way only where it leads to the page itself', function () {
     // Review of PR #20 (2026-11-05): "your match" for the tournament page says the player is up, which the chip does not say.
     $tournament = runningChess(TournamentFormat::SingleElimination, 8, TournamentResultsMode::Players);
+    // Started: before its start a drawn match waits under "Upcoming", not as "your match" (PR #38).
+    $tournament->forceFill(['starts_at' => now()->subHour()])->save();
     [$first, , $third] = bannerChessGames($tournament);
     $waiting = $third->white;
     // No game for this match yet: the player waits, and the badge leads to the tournament page.
