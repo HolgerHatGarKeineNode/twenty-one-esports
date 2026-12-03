@@ -377,6 +377,69 @@ final class LeagueWeekDrafts
     }
 
     /**
+     * Starts a week nobody approved in time as if it had started on time, on
+     * the rules its players had without it (user 2026-12-03, week 49: "als
+     * wäre alles gut gewesen"), so their runs since its Monday count:
+     * Blockfill the default rules (BlockfillWeeks::difficultyAt() without a
+     * week), TMNF the track and time limit of the week before, which the
+     * server kept (TmnfWeeks::target() is null without a week). Next week's
+     * draft, not approved yet, is planned again from it. Null when there is
+     * nothing to do: no draft, started already, `$now` outside its week, or
+     * no TMNF week before it to take the track from.
+     */
+    public function backdate(string $game, CarbonInterface $start, ?CarbonInterface $now = null): ?Tournament
+    {
+        $now = CarbonImmutable::instance($now ?? now());
+        $start = BlockfillWeeks::startOf($start);
+        $week = $this->find($game, $start);
+
+        if ($week === null || $week->hasStarted() || $now->lessThan($start) || ! $now->lessThan($week->endsAt())) {
+            return null;
+        }
+
+        if ($game === Blockfill::SLUG) {
+            $settings = ['difficulty' => BlockfillRules::default()];
+        } else {
+            $before = app(TmnfWeeks::class)->find(BlockfillWeeks::startOf($start->subDay()));
+
+            if ($before === null || TmnfWeeks::track($before->score_course) === null) {
+                return null;
+            }
+
+            $settings = ['track' => $before->score_course, 'time_limit_minutes' => $this->ofTournament($before)?->settings['time_limit_minutes'] ?? null];
+        }
+
+        // The server never left the track of the week before, so it was on this one from the start.
+        $week->forceFill([
+            'settings' => self::normalize($game, $settings),
+            'approved_at' => $now->utc(),
+            'approved_by_id' => null,
+            'track_ready_at' => $game === Blockfill::SLUG ? null : $start->utc(),
+        ])->save();
+
+        $tournament = $game === Blockfill::SLUG ? app(BlockfillWeeks::class)->open($now) : app(TmnfWeeks::class)->open($now);
+
+        if ($tournament === null) {
+            return null;
+        }
+
+        $end = BlockfillWeeks::endOf($start);
+        $tournament->forceFill([
+            'starts_at' => $start,
+            'published_at' => $start,
+            'times' => ['game' => $start->diffInMinutes($end) / 1440] + (array) $tournament->times,
+        ])->save();
+
+        $next = $this->find($game, $end);
+
+        if ($next !== null && ! $next->isApproved() && ! $next->hasStarted()) {
+            $next->forceFill(['settings' => self::auto() ? $this->autoSettings($game, $end) : $this->previousSettings($game, $end)])->save();
+        }
+
+        return $tournament->refresh();
+    }
+
+    /**
      * The draft of the week starting at `$start`, made once with the previous
      * week's settings, or with autoSettings() while the league plans by itself.
      */

@@ -8,6 +8,7 @@ use App\Games\TrackmaniaNationsForever;
 use App\Models\Admin;
 use App\Models\LeagueWeek;
 use App\Models\NostrEvent;
+use App\Models\ScoreRun;
 use App\Models\StackerRun;
 use App\Models\Tournament;
 use App\Models\TournamentOrganizer;
@@ -15,6 +16,7 @@ use App\Models\User;
 use App\Support\Scores\LeagueWeekDrafts;
 use App\Support\Scores\ScoreRuns;
 use App\Support\Scores\ScoreWindow;
+use App\Support\Scores\ServerIngest;
 use App\Support\Stacker\BlockfillMoments;
 use App\Support\Stacker\BlockfillRules;
 use App\Support\Stacker\BlockfillWeeks;
@@ -513,4 +515,57 @@ test('the drawn Blockfill rules stay playable, are the same for the same week, a
     expect(count(array_unique($seen)))->toBeGreaterThan(10)
         ->and(TmnfWeeks::trackAfter(array_key_last((array) config('esports.tmnf.tracks')), $monday))->toBe(array_key_first((array) config('esports.tmnf.tracks')))
         ->and(TmnfWeeks::trackAfter('unknown', $monday))->toBe(TmnfWeeks::trackFor($monday));
+});
+
+test('a week nobody approved starts afterwards on its Monday, on the rules its players had without it, so their runs count; next week is planned again from it', function () {
+    weeksAt('2026-10-08 10:00:00');
+    weeksAt(WEEK_42);
+    $player = User::factory()->create(['name' => 'Ada']);
+    $driver = tmnfPlayer('ben_drives', linked: true);
+    // Without a week the game issued its default rules, and the server kept week 41's track.
+    $run = StackerRun::factory()->for($player)->verified(3100)->create(['engine' => app(BlockfillWeeks::class)->difficultyAt(), 'submitted_at' => CarbonImmutable::parse('2026-10-12 18:00:00')]);
+    $finish = ScoreRun::query()->create(['user_id' => $driver->id, 'game' => TrackmaniaNationsForever::SLUG, 'mode' => TrackmaniaNationsForever::MODE, 'course' => TRACK_A02,
+        'value' => 15_900, 'unit' => 'ms', 'source' => ServerIngest::SOURCE, 'achieved_at' => CarbonImmutable::parse('2026-10-13 19:00:00'), 'verified_at' => now(), 'account_id' => 'ben_drives']);
+    weeksAt('2026-10-15 12:00:00');
+    expect(app(BlockfillWeeks::class)->current())->toBeNull()->and(app(TmnfWeeks::class)->current())->toBeNull();
+
+    config(['esports.league_weeks.auto_approve' => true]);
+    $blockfill = app(LeagueWeekDrafts::class)->backdate(Blockfill::SLUG, CarbonImmutable::parse(WEEK_42));
+    $tmnf = app(LeagueWeekDrafts::class)->backdate(TrackmaniaNationsForever::SLUG, CarbonImmutable::parse(WEEK_42));
+    app(BlockfillWeeks::class)->sweep();
+    app(TmnfWeeks::class)->sweep();
+    $week43 = fn (string $game): array => LeagueWeek::query()->where('game', $game)->where('starts_at', '2026-10-18 22:00:00')->sole()->settings;
+
+    expect($blockfill->starts_at->toDateTimeString())->toBe(WEEK_42)
+        ->and(ScoreWindow::of($blockfill)->end->toDateTimeString())->toBe('2026-10-18 22:00:00')
+        ->and(app(BlockfillWeeks::class)->difficultyOf($blockfill))->toBe('bf1')
+        ->and(app(ScoreRuns::class)->standings($blockfill)[0]->participant->user_id)->toBe($player->id)
+        ->and(app(ScoreRuns::class)->standings($blockfill)[0]->value)->toBe(Blockfill::milliseconds(3100))
+        ->and(app(StackerRuns::class)->issue($player, now())[0]->engine)->toBe('bf1')
+        ->and($tmnf->starts_at->toDateTimeString())->toBe(WEEK_42)
+        ->and($tmnf->score_course)->toBe(TRACK_A02)
+        ->and(app(TmnfWeeks::class)->weekOf($finish)?->id)->toBe($tmnf->id)
+        ->and($tmnf->participants()->pluck('user_id')->all())->toContain($driver->id)
+        ->and(app(TmnfWeeks::class)->target()['limit_ms'])->toBe(10 * 60_000)
+        ->and(week42(Blockfill::SLUG)->approved_by_id)->toBeNull()
+        ->and($week43(TrackmaniaNationsForever::SLUG)['track'])->toBe(TRACK_A03)
+        ->and($week43(Blockfill::SLUG)['difficulty'])->not->toBe('bf1')
+        ->and(BlockfillRules::isKnown($week43(Blockfill::SLUG)['difficulty']))->toBeTrue()
+        // Once only: a started week, or one that is over, is left alone.
+        ->and(app(LeagueWeekDrafts::class)->backdate(Blockfill::SLUG, CarbonImmutable::parse(WEEK_42)))->toBeNull();
+
+    $this->get(route('scores.show', Blockfill::SLUG))->assertOk()->assertSee('Ada')->assertDontSee('Next week starts soon');
+});
+
+test('a week that is over, or has no TMNF week before it to take the track from, is not started afterwards', function () {
+    weeksAt('2026-10-08 10:00:00');
+    weeksAt(WEEK_42);
+    Tournament::query()->where('slug', 'tmnf-2026-10-05')->delete();
+
+    expect(app(LeagueWeekDrafts::class)->backdate(TrackmaniaNationsForever::SLUG, CarbonImmutable::parse(WEEK_42)))->toBeNull()
+        ->and(week42(TrackmaniaNationsForever::SLUG)->isApproved())->toBeFalse();
+
+    weeksAt('2026-10-19 08:00:00');
+    expect(app(LeagueWeekDrafts::class)->backdate(Blockfill::SLUG, CarbonImmutable::parse(WEEK_42)))->toBeNull()
+        ->and(Tournament::query()->where('slug', 'blockfill-2026-10-12')->exists())->toBeFalse();
 });
