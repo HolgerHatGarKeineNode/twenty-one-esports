@@ -119,6 +119,20 @@ final class TmnfWeeks
         return (string) $uids[(($weeks % count($uids)) + count($uids)) % count($uids)];
     }
 
+    /**
+     * The track after `$uid` in `esports.tmnf.tracks`, the first after the
+     * last (user 2026-12-03: "für TMNF einfach die nächste Strecke in
+     * Reihenfolge"); for a track that is not configured, the turn of the
+     * week starting at `$start` (trackFor()). Null without any track.
+     */
+    public static function trackAfter(?string $uid, CarbonInterface $start): ?string
+    {
+        $uids = array_keys((array) config('esports.tmnf.tracks', []));
+        $at = $uid === null ? false : array_search($uid, $uids, true);
+
+        return $at === false ? self::trackFor($start) : (string) $uids[($at + 1) % count($uids)];
+    }
+
     public function find(CarbonInterface $start): ?Tournament
     {
         return Tournament::query()->where('slug', self::slugOf($start))->where('game', TrackmaniaNationsForever::SLUG)->first();

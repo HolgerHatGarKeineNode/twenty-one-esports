@@ -46,6 +46,17 @@ use Throwable;
  * A draft is a LeagueWeek row only: it has no tournament, so no page, list,
  * calendar event, bot note or stream slide can show it. Not approved, a week
  * never starts; the previous one ends with its results as always.
+ *
+ * Since 2026-12-03 the league plans its weeks by itself (`auto_approve`, on by
+ * default; user: "Warum ist da keine Automation drin für TMNF einfach die
+ * nächste Strecke in Reihenfolge und bei Blockfill zufällig Werte, die noch
+ * machbar sind? Das will ich haben!", after week 49 ran in neither game
+ * because nobody approved it). A draft then takes the track after the last
+ * week's (TmnfWeeks::trackAfter()) or a playable rule set drawn for the week
+ * (BlockfillRules::drawFor()), and prepare() approves every open week (no
+ * approver: the league). An admin may still change a week before it starts;
+ * the change withdraws the approval as before, and the next hourly run
+ * approves the week again with the admin's settings.
  */
 final class LeagueWeekDrafts
 {
@@ -91,6 +102,19 @@ final class LeagueWeekDrafts
         }
 
         $draft = $now->greaterThanOrEqualTo(self::draftMoment($next)) ? $this->draft($game, $next) : $this->find($game, $next);
+
+        if (self::auto()) {
+            foreach ($this->open($game, $now) as $week) {
+                try {
+                    // the league approves its own weeks; a week whose start has passed starts at once
+                    if (! $week->isApproved()) {
+                        $this->approve($week, null, $now);
+                    }
+                } catch (Throwable $e) {
+                    report($e);
+                }
+            }
+        }
 
         foreach ($this->open($game, $now) as $week) {
             try {
@@ -176,11 +200,19 @@ final class LeagueWeekDrafts
     }
 
     /**
-     * An admin approves the week. False when it cannot be approved (started,
-     * approved already, or its week is over). A week whose planned start has
-     * passed starts at once.
+     * Whether the league plans and approves its weeks by itself (`esports.league_weeks.auto_approve`).
      */
-    public function approve(LeagueWeek $week, User $admin, ?CarbonInterface $now = null): bool
+    public static function auto(): bool
+    {
+        return (bool) config('esports.league_weeks.auto_approve', false);
+    }
+
+    /**
+     * An admin approves the week, or the league itself (`$admin` null,
+     * auto()). False when it cannot be approved (started, approved already,
+     * or its week is over). A week whose planned start has passed starts at once.
+     */
+    public function approve(LeagueWeek $week, ?User $admin, ?CarbonInterface $now = null): bool
     {
         $now = CarbonImmutable::instance($now ?? now());
 
@@ -189,7 +221,7 @@ final class LeagueWeekDrafts
         }
 
         $approved = LeagueWeek::query()->whereKey($week->id)->whereNull('approved_at')->whereNull('tournament_id')
-            ->update(['approved_at' => $now->utc(), 'approved_by_id' => $admin->id, 'updated_at' => $now->utc()]) === 1;
+            ->update(['approved_at' => $now->utc(), 'approved_by_id' => $admin?->id, 'updated_at' => $now->utc()]) === 1;
 
         if (! $approved) {
             return false;
@@ -327,7 +359,26 @@ final class LeagueWeekDrafts
     }
 
     /**
-     * The draft of the week starting at `$start`, made once with the previous week's settings.
+     * The settings the league plans a week with by itself (auto()): the
+     * previous week's, with TMNF on the track after its track and Blockfill on
+     * a playable rule set drawn for the week, never the previous one's.
+     *
+     * @return array<string, mixed>
+     */
+    public function autoSettings(string $game, CarbonInterface $start): array
+    {
+        $previous = $this->previousSettings($game, $start);
+
+        if ($game === Blockfill::SLUG) {
+            return self::normalize($game, ['difficulty' => BlockfillRules::drawFor($start, $previous['difficulty'] ?? null)]);
+        }
+
+        return self::normalize($game, ['track' => TmnfWeeks::trackAfter($previous['track'] ?? null, $start)] + $previous);
+    }
+
+    /**
+     * The draft of the week starting at `$start`, made once with the previous
+     * week's settings, or with autoSettings() while the league plans by itself.
      */
     private function draft(string $game, CarbonImmutable $start): LeagueWeek
     {
@@ -338,7 +389,9 @@ final class LeagueWeekDrafts
         }
 
         try {
-            return LeagueWeek::query()->create(['game' => $game, 'starts_at' => $start->utc(), 'settings' => $this->previousSettings($game, $start)]);
+            $settings = self::auto() ? $this->autoSettings($game, $start) : $this->previousSettings($game, $start);
+
+            return LeagueWeek::query()->create(['game' => $game, 'starts_at' => $start->utc(), 'settings' => $settings]);
         } catch (UniqueConstraintViolationException) {
             // Another run made it first.
             return $this->find($game, $start) ?? throw new \RuntimeException('The league week draft vanished.');

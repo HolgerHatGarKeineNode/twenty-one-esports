@@ -206,7 +206,7 @@ new #[Title('League weeks')] #[Layout('layouts::app', ['section' => 'admin'])] c
 @php
     $waitingWeeks = \App\Models\LeagueWeek::query()->whereNull('approved_at')->whereNull('tournament_id')->where('starts_at', '>', now()->subWeek())->count();
 @endphp
-<x-admin.page active="league-weeks" :title="__('League weeks')" :lead="__('Blockfill and TMNF open a new week every Monday 00:00 Berlin, but only once an admin approved it. Check the settings of the next week, change them if you like, then approve it. Not approved, no week runs and players see “Next week starts soon”.')" :notice="$notice" notice-test="league-weeks-notice" data-test="admin-league-weeks">
+<x-admin.page active="league-weeks" :title="__('League weeks')" :lead="LeagueWeekDrafts::auto() ? __('Blockfill and TMNF open a new week every Monday 00:00 Berlin by themselves: TMNF takes the next track in order, Blockfill draws new rules that stay playable. Change a week’s settings before it starts if you like; within the hour it is approved again with them.') : __('Blockfill and TMNF open a new week every Monday 00:00 Berlin, but only once an admin approved it. Check the settings of the next week, change them if you like, then approve it. Not approved, no week runs and players see “Next week starts soon”.')" :notice="$notice" notice-test="league-weeks-notice" data-test="admin-league-weeks">
     <x-slot:readout>
         <span class="flex items-baseline gap-2"><span class="rv-m">{{ __('waiting for approval') }}</span><span class="rv-num text-base {{ $waitingWeeks > 0 ? 'text-btc-hi' : 'text-ink' }}" data-test="readout-value">{{ $waitingWeeks }}</span></span>
     </x-slot:readout>
@@ -252,7 +252,11 @@ new #[Title('League weeks')] #[Layout('layouts::app', ['section' => 'admin'])] c
                             {{ __('Starts :start, ends :end.', ['start' => LeagueTime::stamp($week->starts_at), 'end' => LeagueTime::stamp($week->endsAt())]) }}
                         @endif
                         @if ($week->isApproved())
-                            {{ __('Approved by :name.', ['name' => $week->approver?->displayName() ?? __('an admin')]) }}
+                            @if ($week->approved_by_id === null && LeagueWeekDrafts::auto())
+                                <span data-test="league-week-auto">{{ __('Approved automatically.') }}</span>
+                            @else
+                                {{ __('Approved by :name.', ['name' => $week->approver?->displayName() ?? __('an admin')]) }}
+                            @endif
                         @endif
                     </p>
 

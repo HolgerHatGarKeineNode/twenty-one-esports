@@ -1800,9 +1800,17 @@ return [
     | it ends on the following Monday 00:00 either way. Not approved, no
     | week runs.
     |
+    | auto_approve (on by default since 2026-12-03, after week 49 ran in
+    | neither game because nobody approved it): the league plans and
+    | approves its weeks by itself. TMNF takes the next track of
+    | `esports.tmnf.tracks` in order, Blockfill a playable rule set drawn
+    | for the week (BlockfillRules::drawFor()). Admins may still change a
+    | week before it starts; it is approved again within the hour.
+    |
     */
 
     'league_weeks' => [
+        'auto_approve' => (bool) env('ESPORTS_LEAGUE_WEEKS_AUTO', true),
         'draft_weekday' => 4,
         'draft_time' => '12:00',
         'reminder_hours' => 24,

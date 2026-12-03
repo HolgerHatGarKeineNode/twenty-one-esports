@@ -93,6 +93,8 @@
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="ESPORTS_TMNF" value="false" force="true"/>
+        <!-- The league plans its weeks by itself in prod; the suite approves weeks as data (tests/Support/league_weeks.php), the automatic plan is tested with the switch on. -->
+        <env name="ESPORTS_LEAGUE_WEEKS_AUTO" value="false" force="true"/>
         <!-- The tests keep rated chess off unless a test opens it: the config default is on since Season 1. -->
         <env name="ESPORTS_RATED_CHESS" value="false" force="true"/>
         <env name="ESPORTS_IMPERSONATION_HOLD" value="false" force="true"/>

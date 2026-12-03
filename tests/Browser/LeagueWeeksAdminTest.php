@@ -168,3 +168,40 @@ test('an admin sets the next TMNF week and approves the next Blockfill week, mea
     'en 375' => ['en', 375, 812],
     'de 375' => ['de', 375, 812],
 ]);
+
+/*
+| Since 2026-12-03 the league plans its weeks by itself: the hourly runs
+| approve both drafts of week 42 without an admin. The page says so in its
+| lead and at each week, measured at 1440 and 375 px in English and 375 px in
+| German with the same geometry and console checks as above.
+*/
+test('with the league planning by itself, the page says the weeks are approved automatically, measured, with a clean console', function (string $locale, int $width, int $height) {
+    config(['esports.league_weeks.auto_approve' => true]);
+    $this->artisan('blockfill:weeks')->assertSuccessful();
+    $this->artisan('tmnf:weeks')->assertSuccessful();
+    $admin = User::factory()->create(['name' => 'satsjaeger']);
+    Admin::query()->create(['pubkey' => $admin->pubkey]);
+    $page = leagueWeeksPage($admin, $locale, $width, $height);
+
+    // Positive control: a thrown error and a 500 answer must both be seen, then the slate is cleaned.
+    $page->evaluate('() => { setTimeout(() => { throw new Error("league-weeks-probe"); }); return fetch("/__test/server-error"); }');
+    BrowserWait::until($page, '() => window.__errors.some((e) => e.includes("league-weeks-probe")) && window.__errors.some((e) => e.startsWith("500 ")) && performance.getEntries().some((e) => e.name.includes("/__test/server-error") && e.responseStatus === 500)', 5_000);
+    $page->evaluate('() => { window.__errors = []; performance.clearResourceTimings(); }');
+
+    $text = $page->evaluate('() => document.querySelector("[data-test=admin-league-weeks]").innerText');
+    $auto = $page->evaluate('() => [...document.querySelectorAll("[data-test=league-week-auto]")].filter((el) => el.checkVisibility()).length');
+    $states = $page->evaluate('() => [...document.querySelectorAll("[data-test=league-week-state]")].map((el) => el.dataset.state)');
+
+    expect(leagueWeeksGeometry($page))->toBe(['overflow' => 0, 'small' => [], 'outside' => [], 'clipped' => [], 'weeks' => 2], "geometry at {$locale} {$width}px")
+        ->and($text)->toContain($locale === 'de' ? 'von selbst eine neue Woche' : 'by themselves: TMNF takes the next track in order')
+        ->and($text)->toContain($locale === 'de' ? 'Automatisch freigegeben.' : 'Approved automatically.')
+        ->and($auto)->toBe(2)
+        ->and($states)->toBe(['approved', 'approved'])
+        ->and(LeagueWeek::query()->whereNull('tournament_id')->whereNull('approved_at')->count())->toBe(0)
+        ->and($page->evaluate('() => window.__errors'))->toBe([], "console at {$locale} {$width}px")
+        ->and($page->evaluate(BrowserConsole::BAD_RESPONSES))->toBe([], "answers at {$locale} {$width}px");
+})->with([
+    'en 1440' => ['en', 1440, 900],
+    'en 375' => ['en', 375, 812],
+    'de 375' => ['de', 375, 812],
+]);

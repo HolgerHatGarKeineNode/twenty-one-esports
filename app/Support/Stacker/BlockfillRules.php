@@ -4,7 +4,10 @@ namespace App\Support\Stacker;
 
 use App\Models\Tournament;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use InvalidArgumentException;
+use Random\Engine\Mt19937;
+use Random\Randomizer;
 
 /**
  * The rules of a Blockfill week (admin page "League weeks", user 2026-10-02:
@@ -39,6 +42,18 @@ final class BlockfillRules
 
     /** engine.js RULE_LIMITS: inclusive bounds of goal, every (0 besides: no level-ups), a level of the curve, step. */
     public const LIMITS = ['goal' => [10, 100], 'every' => [1, 20], 'level' => [1, 19], 'step' => [1, 3]];
+
+    /** The goals a self-planned week draws from (drawFor()): 40 to 100 blocks, as the admins set them so far. */
+    public const AUTO_GOALS = [40, 60, 80, 100];
+
+    /** The highest level a self-planned week without level-ups runs on: 5 is Hard, about 3 rows per second. */
+    public const AUTO_FLAT_LEVEL = 5;
+
+    /** Every how many blocks a self-planned week with level-ups climbs a level. */
+    public const AUTO_EVERY = [10, 15, 20];
+
+    /** The highest level a self-planned week with level-ups climbs to: 7, about 5 rows per second. */
+    public const AUTO_RAMP_CAP = 7;
 
     /** The gravity of the frozen ids (engine.js ENGINES). */
     private const LEGACY_GRAVITY = ['bf1' => 1092, 'bf1hard' => 3277, 'bf1expert' => 10923, 'bf1master' => 1310720];
@@ -142,6 +157,42 @@ final class BlockfillRules
         $engine = config('esports.blockfill.engine');
 
         return self::isKnown($engine) ? (string) $engine : 'bf1';
+    }
+
+    /**
+     * A playable rule set the league draws for the week starting at `$start`
+     * when it plans its weeks by itself (`esports.league_weeks.auto_approve`,
+     * user 2026-12-03: "bei Blockfill zufällig Werte, die noch machbar
+     * sind"). The goal is one of AUTO_GOALS; half the weeks keep one level
+     * (1 to AUTO_FLAT_LEVEL, Normal up to Hard), the others climb a level
+     * every 10, 15 or 20 blocks from level 1 or 2, one step each, up to
+     * AUTO_RAMP_CAP. The same week always draws the same set (seeded by its
+     * start), and a set equal to `$avoid` (the week before) is drawn again,
+     * so two weeks in a row never run the same rules.
+     */
+    public static function drawFor(CarbonInterface $start, ?string $avoid = null): string
+    {
+        $random = new Randomizer(new Mt19937(crc32('blockfill-rules-'.CarbonImmutable::instance($start)->utc()->toDateTimeString())));
+
+        for ($attempt = 0; $attempt < 16; $attempt++) {
+            $goal = self::AUTO_GOALS[$random->getInt(0, count(self::AUTO_GOALS) - 1)];
+
+            if ($random->getInt(0, 1) === 0) {
+                $level = $random->getInt(1, self::AUTO_FLAT_LEVEL);
+                $id = self::id(['goal' => $goal, 'every' => 0, 'start' => $level, 'step' => 0, 'cap' => $level]);
+            } else {
+                $every = self::AUTO_EVERY[$random->getInt(0, count(self::AUTO_EVERY) - 1)];
+                $level = $random->getInt(1, 2);
+                $cap = min(self::AUTO_RAMP_CAP, $level + intdiv($goal - 1, $every));
+                $id = self::id(['goal' => $goal, 'every' => $every, 'start' => $level, 'step' => 1, 'cap' => $cap]);
+            }
+
+            if ($id !== $avoid) {
+                return $id;
+            }
+        }
+
+        return $id;
     }
 
     /**
