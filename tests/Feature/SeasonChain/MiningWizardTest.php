@@ -360,6 +360,23 @@ test('the wizard: a board opponent on the site leads into the rated queue, one w
     Livewire::actingAs($ana[0])->test('pages::mining')->call('pickGame', Blockli::SLUG)->call('pickMode', 'blitz')->call('$refresh')->assertOk();
 })->skip(fn () => ! array_key_exists(BoardGame::CORRESPONDENCE, app(GameRegistry::class)->find(Blockli::SLUG)->modes()), 'Blockli has no correspondence mode');
 
+test('the wizard: presence shows only between players who list each other, never on a one-sided card', function () {
+    miningWizardSeason();
+    [$ana, $ben, $cleo] = [miningWizardPlayer('ana'), miningWizardPlayer('ben'), miningWizardPlayer('cleo')];
+    miningWizardAdds($ben, $ana);
+    miningWizardAdds($ana, $cleo);
+    app(OnSite::class)->seen($ben[0]);
+    app(OnSite::class)->seen($cleo[0]);
+
+    $html = miningWizardOpen($ana[0])->assertDontSee('data-test="wizard-opponent-online"', false)->getContent();
+    preg_match_all('/data-test="wizard-opponent"[^>]*data-npub="([^"]+)"[^>]*data-online="(true|false)"/', $html, $cards, PREG_SET_ORDER);
+    $online = collect($cards)->mapWithKeys(fn (array $card): array => [$card[1] => $card[2]])->all();
+
+    // ben lists only ana, ana lists only cleo: both are on the site, neither card says so.
+    expect($online[$ben[0]->npub] ?? 'no card')->toBe('false')
+        ->and($online[$cleo[0]->npub] ?? 'no card')->toBe('false');
+});
+
 test('the wizard: chess starts the rated challenge to the chosen opponent, live and one move a day', function (string $mode) {
     miningWizardSeason();
     [$ana, $ben, $cleo] = [miningWizardPlayer('ana', 80, ['root-a', 100]), miningWizardPlayer('ben', 80, ['root-b', 100]), miningWizardPlayer('Satoshis längster Gegnername', 80, ['root-c', 100])];
@@ -421,6 +438,11 @@ test('the wizard: no mutual opponent puts the invite in place of the start, all 
     miningWizardSeason();
     [$ana, $ben] = [miningWizardPlayer('ana'), miningWizardPlayer('ben')];
     miningWizardAdds($ana, $ben);
+    // ben once listed ana and took her off again: his list row stays, with no entries, and must not count as a list.
+    miningWizardAdds($ben, $ana);
+    $opponents = app(Opponents::class);
+    $opponents->remove($ben[0], $ana[0]->pubkey, $ben[1]->signTemplates($opponents->prepareRemove($ben[0], $ana[0]->pubkey)));
+    test()->travel(1)->seconds();
 
     // Real counts (R13): ana and ben Trusted, ben's list empty, ana's names ben.
     miningWizardOpen($ana[0])->assertSee('data-empty="no-mutual"', false)
