@@ -23,7 +23,7 @@ test('every pay chip shows the figure the era table marks for its modes now, and
     // Chess past its first halving (era 2), the board games still in era 1: the two cards differ.
     keyWins($season, ['chess/blitz', 'chess/blitz', 'chess/blitz', 'blockli/blitz']);
 
-    $html = (string) $this->get(route('mining'))->assertOk()->getContent();
+    $html = (string) $this->get(route('mining.chain'))->assertOk()->getContent();
     preg_match_all('/data-test="pay-chip" data-keys="([^"]+)" data-pays="(\d+)"/', $html, $chips, PREG_SET_ORDER);
     preg_match_all('/data-test="pays-now" data-key="([^"]+)"\s*>\s*([\d,]+)/', $html, $cells, PREG_SET_ORDER);
 
@@ -46,7 +46,7 @@ test('every pay chip shows the figure the era table marks for its modes now, and
 test('live, the halving bar chart and the weights row are gone, the era table is closed, and the games that mine are named apart from those that do not', function () {
     keySeason();
 
-    $html = (string) $this->get(route('mining'))->assertOk()->getContent();
+    $html = (string) $this->get(route('mining.chain'))->assertOk()->getContent();
 
     expect(substr_count($html, 'Advanced statistics'))->toBe(0)
         ->and($html)->not->toContain('Game weights, per winning player')
@@ -57,7 +57,7 @@ test('live, the halving bar chart and the weights row are gone, the era table is
         ->toBe('> Mine blocks now Chess Blockli');
 
     // The names are the page's language, as in the cards ("Schach", not the registry's "Chess").
-    $german = (string) $this->get(route('mining', ['lang' => 'de']))->assertOk()->getContent();
+    $german = (string) $this->get(route('mining.chain', ['lang' => 'de']))->assertOk()->getContent();
 
     expect(trim((string) preg_replace('/\s+/', ' ', strip_tags(str($german)->after('data-test="games-mine"')->before('</div>')->toString()))))
         ->toBe('> Schürfen jetzt Blöcke Schach Blockli');

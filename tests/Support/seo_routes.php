@@ -101,6 +101,7 @@ function seoRouteFixtures(): array
         'protocol' => fn () => [route('protocol')],
         'live' => fn () => [route('live')],
         'mining' => fn () => [route('mining')],
+        'mining.chain' => fn () => [route('mining.chain')],
         'clans.index' => fn () => [route('clans.index')],
         'clans.show' => fn () => [route('clans.show', Clan::factory()->create(['name' => 'Hodl Squad']))],
         'games.index' => fn () => [route('games.index')],

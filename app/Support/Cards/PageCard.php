@@ -70,7 +70,7 @@ final class PageCard
      * (`hyper`) and season ladder (`hyper-ladder`), Proof of Pong's start
      * page (`pong`) and Elo ladder (`pong-ladder`).
      */
-    public const PAGES = ['home', 'login', 'clans', 'matches', 'games', 'chess', 'tournaments', 'play', 'rules', 'protocol', 'mining', 'live', 'strongest'];
+    public const PAGES = ['home', 'login', 'clans', 'matches', 'games', 'chess', 'tournaments', 'play', 'rules', 'protocol', 'mining', 'mining-chain', 'live', 'strongest'];
 
     /** Bump when a layout changes: every card gets a new file and URL. */
     private const LAYOUT = 3;
@@ -160,7 +160,7 @@ final class PageCard
     public static function page(string $page): self
     {
         $facts = match (true) {
-            $page === 'mining' => PageCardFacts::mining(),
+            $page === 'mining', $page === 'mining-chain' => PageCardFacts::mining(),
             $page === 'live' => PageCardFacts::live(),
             $page === 'strongest' => PageCardFacts::strongest(),
             $page === 'blockfill' => PageCardFacts::blockfill(),
@@ -341,7 +341,7 @@ final class PageCard
             'hyper' => $this->drawHyper(),
             'pong' => $this->drawPong(),
             default => match (true) {
-                $this->key === 'mining' => $this->drawMining(),
+                $this->key === 'mining', $this->key === 'mining-chain' => $this->drawMining(),
                 $this->key === 'live' => $this->drawLive(),
                 $this->key === 'strongest' => $this->drawStrongest(),
                 $this->key === 'blockfill' => $this->drawBlockfill(),
@@ -1864,6 +1864,7 @@ final class PageCard
             $this->key === 'rules' => __('Rules'),
             $this->key === 'protocol' => __('Open protocol'),
             $this->key === 'mining' => __('Season'),
+            $this->key === 'mining-chain' => __('Season chain'),
             $this->key === 'live' => __('Live stream'),
             $this->key === 'strongest' => __('Strongest players'),
             str_starts_with($this->key, 'hub.') => GameNames::game(substr($this->key, 4)),

@@ -133,7 +133,7 @@ test('on /mining a player who cannot play rated yet gets the first open step as 
     $anna = reviewPlayer('anna');
     reviewListEachOther($anna, reviewPlayer('bert'));
 
-    $html = html_entity_decode((string) $this->actingAs($anna[0])->get(route('mining'))->assertOk()->getContent());
+    $html = html_entity_decode((string) $this->actingAs($anna[0])->get(route('mining.chain'))->assertOk()->getContent());
     preg_match('/<a href="([^"]+)" class="rv-b h-\[52px\] px-6" data-test="mining-primary" data-variant="([a-z]+)"[^>]*>([^<]+)</', $html, $primary);
 
     // Mutation: `$firstStep = null` in the /mining hero (the game rated as primary for everyone) turns this red.

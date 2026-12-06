@@ -471,7 +471,7 @@ test('the Payouts card on /mining follows the state: mined so far, waiting for t
     $season = settledSeason([[$alice, 1], [$alice, 2], [$bob, 3]]);
     $reward = app(SeasonChains::class)->chain($season)->blocks()[0]->rewardPerPlayer;
     $sats = fn (int $value): string => PreSeason::formatSats($value);
-    $card = fn () => $this->get(route('mining'))->assertOk();
+    $card = fn () => $this->get(route('mining.chain'))->assertOk();
 
     // Live: what is mined so far.
     $season->forceFill(['ends_at' => now()->addDay()])->save();
@@ -528,7 +528,7 @@ test('/mining lists the paid season payouts only, with their Payout event, never
     $paid = payoutOf($season, $alice);
     $unpaid = payoutOf($season, $bob);
 
-    $this->get(route('mining'))->assertOk()
+    $this->get(route('mining.chain'))->assertOk()
         ->assertSeeHtml('data-test="mining-season-payouts"')
         ->assertSeeHtml('data-test="mining-season-payout-proof"')
         ->assertSee('Reciprocal results within a pairing.')
@@ -539,7 +539,7 @@ test('/mining lists the paid season payouts only, with their Payout event, never
     expect(SeasonSettlement::paid($season)->pluck('id')->all())->toBe([$paid->id])
         ->and($unpaid->status)->toBe(PayoutStatus::Pending);
 
-    Livewire::test('pages::mining')->call('$refresh')->assertOk();
+    Livewire::test('pages::mining.chain')->call('$refresh')->assertOk();
     Livewire::actingAs($admin)->test('pages::admin.season')->call('$refresh')->assertOk()->assertSeeHtml('wire:name="season-settlement"');
     Livewire::actingAs($admin)->test('season-settlement', ['season' => $season])->call('$refresh')->assertOk();
     $this->actingAs($admin)->get(route('admin.season'))->assertOk()->assertSeeHtml('data-test="season-settlement"')->assertDontSee('bob@wallet.example');

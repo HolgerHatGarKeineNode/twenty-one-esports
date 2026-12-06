@@ -110,7 +110,7 @@ test('a mined rated match shows its block and links to it; a voided or unmined o
 
     $blocks = collect(MempoolStrip::build()['finished'])->keyBy('key');
 
-    expect($blocks['series-'.$mined->id]['chain'])->toMatchArray(['state' => 'mined', 'height' => 812, 'href' => route('mining').'#block-812', 'text' => 'Block 812'])
+    expect($blocks['series-'.$mined->id]['chain'])->toMatchArray(['state' => 'mined', 'height' => 812, 'href' => route('mining.chain').'#block-812', 'text' => 'Block 812'])
         ->and($blocks['chess-'.$voided->id]['chain'])->toMatchArray(['state' => 'void', 'height' => 813, 'text' => 'Block 813', 'note' => 'void', 'title' => 'Farmed between two accounts.', 'spoken' => 'Block 813 void'])
         ->and($blocks['chess-'.$rejected->id]['chain'])->toMatchArray(['state' => 'none', 'height' => null, 'href' => null, 'text' => 'no block', 'reason' => 'a player is not Trusted yet', 'brief' => 'not Trusted yet', 'title' => 'No block: a player is not Trusted yet'])
         ->and($blocks['chess-'.$drawn->id]['chain'])->toBeNull()
@@ -120,7 +120,7 @@ test('a mined rated match shows its block and links to it; a voided or unmined o
     $html = $this->get(route('matches.index'))->assertOk()->getContent();
 
     expect(substr_count($html, 'data-test="strip-block"'))->toBe(2)
-        ->and($html)->toContain('href="'.route('mining').'#block-812"')
+        ->and($html)->toContain('href="'.route('mining.chain').'#block-812"')
         ->toContain('is-mined')
         ->toContain('Block 813</span>')
         ->toContain('data-test="strip-block-note">void</span>')
@@ -147,18 +147,18 @@ test('a block of another season names its season and links nowhere; only a block
     $blocks = collect(MempoolStrip::build()['finished'])->keyBy('key');
 
     expect($blocks['series-'.$then->id]['chain'])->toMatchArray(['state' => 'mined', 'height' => 3, 'href' => null, 'text' => 'Block 3', 'note' => 'Season 1', 'title' => 'Block 3 of Season 1'])
-        ->and($blocks['chess-'.$now->id]['chain'])->toMatchArray(['state' => 'mined', 'height' => 3, 'href' => route('mining').'#block-3', 'note' => null]);
+        ->and($blocks['chess-'.$now->id]['chain'])->toMatchArray(['state' => 'mined', 'height' => 3, 'href' => route('mining.chain').'#block-3', 'note' => null]);
 
     $html = $this->get(route('matches.index'))->assertOk()->getContent();
 
-    expect(substr_count($html, 'href="'.route('mining').'#block-3"'))->toBe(1)
+    expect(substr_count($html, 'href="'.route('mining.chain').'#block-3"'))->toBe(1)
         ->and($html)->toContain('data-test="strip-block-note">Season 1</span>');
 
     // Between seasons /mining shows the latest ended one: its blocks link, the older season's do not.
     $this->travel(31)->days();
     $blocks = collect(MempoolStrip::build()['finished'])->keyBy('key');
 
-    expect($blocks['chess-'.$now->id]['chain']['href'])->toBe(route('mining').'#block-3')
+    expect($blocks['chess-'.$now->id]['chain']['href'])->toBe(route('mining.chain').'#block-3')
         ->and($blocks['series-'.$then->id]['chain']['href'])->toBeNull();
 });
 
@@ -194,7 +194,7 @@ test('/mining carries the anchor of each latest block, where the strip links a m
         'reward_per_player' => 20_000, 'reward' => 20_000, 'link_event_id' => $season->genesisId(), 'event_id' => str_repeat('c', 64),
     ]);
 
-    $this->get(route('mining'))->assertOk()->assertSee('id="block-1"', false);
+    $this->get(route('mining.chain'))->assertOk()->assertSee('id="block-1"', false);
 });
 
 test('before Block 0 there is no chain: the strip shows matches and no block, without errors', function () {

@@ -21,6 +21,9 @@
     $rules = ChainDraft::inForce();
     $daily = array_unique(array_values($rules->daily));
     // A live season goes by its name (BadgeCopy::season(), plan "Season vs. Casual", P2); "Pre-Season" is the time before Block 0 only.
+    // Rule 2 per game (NIP rev. 9.30): the default minimum and the games that count from another one ("Blockli 10").
+    $moveExceptions = collect($rules->gameMoves)->reject(fn (int $moves): bool => $moves === $rules->moves)
+        ->map(fn (int $moves, string $game): string => \App\Support\GameNames::game($game).' '.$moves)->implode(', ');
     $heading = $liveSeason !== null ? __('How :season works', ['season' => BadgeCopy::season($liveSeason->slug)]) : __('How the Pre-Season works');
 @endphp
 
@@ -51,15 +54,20 @@
         <ul class="m-0 grid list-none grid-cols-1 gap-x-6 gap-y-2 p-0 md:grid-cols-2 xl:grid-cols-3">
             @foreach ([
                 1 => __('Both players are Trusted and have added each other as opponents'),
-                2 => __('It is a real game: :moves moves or more in chess, a fully played series in the other games', ['moves' => $rules->moves]),
+                2 => $moveExceptions === ''
+                    ? __('It is a real game: :moves moves or more in chess and the board games, a fully played series in the other games', ['moves' => $rules->moves])
+                    : __('It is a real game: :moves moves or more in chess and the board games (:exceptions), a fully played series in the other games', ['moves' => $rules->moves, 'exceptions' => $moveExceptions]),
                 3 => __('The two sides are not from the same clan'),
                 4 => trans_choice('One block per pairing a day|At most :count blocks per pairing a day', $rules->pairLimitPerDay),
                 5 => count($daily) === 1
                     ? __('At most :count blocks per player a day, per game', ['count' => $daily[0]])
                     : __('At most this many blocks per player a day: :list', ['list' => collect($rules->daily)->map(fn (int $count, string $key): string => ChainOverview::gameLabel($key).' '.$count)->implode(', ')]),
-                7 => $rules->subtree > 100
-                    ? __('Rule 7, the same trust circle, is off')
-                    : __('The two players do not both get :percent % or more of their trust from the same person', ['percent' => $rules->subtree]),
+                7 => match (true) {
+                    $rules->subtree > 100 => __('Rule 7, the same trust circle, is off'),
+                    // NIP rev. 9.30: a same-circle pair mines its limit per season, over every game, instead of never.
+                    $rules->subtreePairLimit > 0 => trans_choice('Two players who both get :percent % or more of their trust from the same person mine :count block together per season|Two players who both get :percent % or more of their trust from the same person mine at most :count blocks together per season', $rules->subtreePairLimit, ['percent' => $rules->subtree]),
+                    default => __('The two players do not both get :percent % or more of their trust from the same person', ['percent' => $rules->subtree]),
+                },
                 8 => __('At most :count blocks per pairing until the season ends', ['count' => $rules->pairLimitPerSeason]),
                 9 => __('The game has not mined its whole share of the season yet'),
             ] as $number => $rule)

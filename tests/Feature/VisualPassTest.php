@@ -62,7 +62,7 @@ test('off air, /live shows the next tournament with its cover and its places', f
 test('the season page shows the shares of the supply as one bar and what a win pays as a bar per era', function () {
     // The pay bars follow the first game that mines: so rated chess is open here.
     config(['esports.chess.rated_queue' => true]);
-    $html = (string) $this->get(route('mining'))->assertOk()->assertSeeHtml('data-test="share-cap-bar"')->getContent();
+    $html = (string) $this->get(route('mining.chain'))->assertOk()->assertSeeHtml('data-test="share-cap-bar"')->getContent();
 
     // One bar per era of a game (6 by default) and the split of the supply: the 7 pictures tests/Browser/VisualPassTest.php waits for.
     expect(substr_count($html, 'data-test="era-pay-bar"'))->toBe(6)

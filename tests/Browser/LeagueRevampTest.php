@@ -138,6 +138,7 @@ function leagueRevampShot(mixed $page, string $name): void
 dataset('league pages', [
     'mempool' => ['/matches', 'mempool'],
     'season' => ['/mining', 'season'],
+    'season chain' => ['/mining/chain', 'season-chain'],
     'clans' => ['/clans', 'clans'],
     'clan' => ['clan', 'clan-show'],
     'clan create' => ['/clans/create', 'clan-create'],

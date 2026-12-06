@@ -331,7 +331,7 @@ test('P46: every moment offers its own post where it happens, shows the note fir
         'series' => [route('matches.show', $series, false), '[data-test=series-win-share]', ['en' => 'Post the win', 'de' => 'Sieg posten']],
         'signup' => [route('tournaments.signup', $tournament, false), '[data-test=signup-post]', ['en' => 'Post that you’re in', 'de' => 'Posten, dass du dabei bist']],
         'rank-up' => [route('players.show', $user->npub, false), '[data-test=rank-up-share]', ['en' => 'Post my rank up', 'de' => 'Meinen Aufstieg posten']],
-        'wrapped' => [route('mining', absolute: false), '[data-test=season-wrapped]', ['en' => 'Post my season', 'de' => 'Meine Season posten']],
+        'wrapped' => [route('mining.chain', absolute: false), '[data-test=season-wrapped]', ['en' => 'Post my season', 'de' => 'Meine Season posten']],
     ];
     $failures = [];
     $reveals = [];

@@ -332,7 +332,7 @@ test('P1 German formats: German pages group thousands with a dot, Elo too, and w
     [$admin, $featured, $finished] = p1TournamentLeague();
     [$me, $invite, $world] = p1Player();
     $done = SeriesMatch::factory()->accepted()->create(['game' => 'rocket-league', 'mode' => '1v1']);
-    $pages = ['/mining', route('tournaments.show', $finished, false), '/ladder/chess/blitz', route('players.show', $me->npub, false), route('clans.show', $world['clan'], false),
+    $pages = ['/mining/chain', route('tournaments.show', $finished, false), '/ladder/chess/blitz', route('players.show', $me->npub, false), route('clans.show', $world['clan'], false),
         route('matches.show', $done->number, false), '/me', route('admin.tournaments.edit', $featured, false), route('games.show', $world['myMove'], false), '/games/rocket-league',
         // An invite link open for three more days ("Offen bis …", gate M3) and the TV page of the league's next tournament.
         route('invites.link', InviteLink::factory()->create(['inviter_id' => $admin->id, 'expires_at' => now()->addDays(3)]), false),
@@ -352,7 +352,7 @@ test('P1 German formats: German pages group thousands with a dot, Elo too, and w
     $page = visit(BrowserLogin::url($me))->page();
     $page->setViewportSize(1440, 900);
     $page->goto(ComputeUrl::from(route('locale.switch', 'en')));
-    $page->goto(ComputeUrl::from('/mining'));
+    $page->goto(ComputeUrl::from('/mining/chain'));
     $page->waitForLoadState('networkidle');
     $text = $page->evaluate('() => document.body.innerText');
     expect($text)->toContain('2,100')->not->toContain('2.100')->not->toMatch('/\d[\x{00A0}\x{202F} ]\d{3}\b/u');
@@ -463,7 +463,7 @@ test('P1 cut columns and broken words: payouts, match games, the season table, H
     $cases = [
         ['payouts', null, route('tournaments.show', $finished, false), '[data-test=pool-payouts]', [375, 390, 1440]],
         ['match-games', null, route('matches.show', $done->number, false), '[data-test=flow-game]', [390, 1440]],
-        ['mining-pay', $admin, '/mining', '#eras-h, [data-test=mining-eras-scroll]', [390, 1440]],
+        ['mining-pay', $admin, '/mining/chain', '#eras-h, [data-test=mining-eras-scroll]', [390, 1440]],
         ['hyper', null, '/hyperbitcoinization', 'main h1', [390, 1440]],
         ['hyper-ladder', null, '/hyperbitcoinization/ladder', 'main h1', [390, 1440]],
         ['more-sheet', $me, '/me', '#more-sheet ul', [390]],

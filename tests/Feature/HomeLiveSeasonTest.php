@@ -25,7 +25,7 @@ test('before Block 0 home shows the Pre-Season with the countdown to Block 0', f
 test('the Season page names the live season in its rules by its number, the Pre-Season slug as Season 1 (P16, plan "Season vs. Casual" P2)', function (string $slug, string $heading) {
     openSeason(['slug' => $slug]);
 
-    $this->get(route('mining'))->assertOk()
+    $this->get(route('mining.chain'))->assertOk()
         // Live, how it works is a part of the closed reference at the end (plan "mining-page-clarity" P5): an h3 in it, named
         // for the blocks, as "How to play Season 1" stands right above it (design-lead review, finding 8).
         ->assertSee('data-test="how-season">'.e($heading).'</h3>', false);

@@ -67,7 +67,7 @@ function heroTrustRun(array $ranks): void
 /** The hero's primary action, the standing chips and the path's steps (state or done, text, link) of /mining for this viewer. */
 function heroOf(?User $viewer): array
 {
-    $html = html_entity_decode((string) ($viewer ? test()->actingAs($viewer) : test())->get(route('mining'))->assertOk()->getContent());
+    $html = html_entity_decode((string) ($viewer ? test()->actingAs($viewer) : test())->get(route('mining.chain'))->assertOk()->getContent());
     preg_match('/data-test="mining-primary" data-variant="([a-z]+)"[^>]*>([^<]+)</', $html, $primary);
     preg_match_all('/data-test="season-path-step" data-key="([a-z0-9]+)" data-done="(true|false)">(.*?)<\/li>/s', $html, $steps, PREG_SET_ORDER);
     $path = [];
@@ -206,7 +206,7 @@ test('the stat tile shows the cheapest to the dearest win now, from the same cha
 });
 
 test('before Block 0 and between seasons the page keeps its rest hero and shows no live hero', function () {
-    $html = (string) $this->get(route('mining'))->assertOk()->getContent();
+    $html = (string) $this->get(route('mining.chain'))->assertOk()->getContent();
 
     expect($html)->toContain('data-state="pre-launch"')->toContain('data-test="mining-rest"')->not->toContain('data-test="mining-hero"');
 });

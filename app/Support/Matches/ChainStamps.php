@@ -99,7 +99,7 @@ final class ChainStamps
                 default => self::line('Block :height of :season', ['height' => $row->height, 'season' => $season]),
             };
 
-            return ['state' => $void === null ? 'mined' : 'void', 'height' => $row->height, 'href' => $here ? route('mining').'#block-'.$row->height : null,
+            return ['state' => $void === null ? 'mined' : 'void', 'height' => $row->height, 'href' => $here ? route('mining.chain').'#block-'.$row->height : null,
                 'text' => $text, 'note' => $note, 'reason' => null, 'brief' => null, 'title' => $title, 'spoken' => $text.($note === null ? '' : ' '.$note)];
         }
 

@@ -20,7 +20,7 @@ beforeEach(function () {
 test('a live season without a block shows one empty line in the chain block, and no supply chart or top miners', function () {
     keySeason();
 
-    $html = (string) $this->get(route('mining'))->assertOk()->getContent();
+    $html = (string) $this->get(route('mining.chain'))->assertOk()->getContent();
 
     expect(substr_count($html, 'data-test="chain-empty"'))->toBe(1)
         ->and($html)->toContain('data-state="live"')
@@ -34,7 +34,7 @@ test('from the first block on, the chain block shows the newest blocks as cubes 
     $season = keySeason();
     keyWins($season, ['chess/blitz', 'chess/rapid']);
 
-    $html = (string) $this->get(route('mining'))->assertOk()->getContent();
+    $html = (string) $this->get(route('mining.chain'))->assertOk()->getContent();
 
     expect(substr_count($html, 'data-test="chain-cube"'))->toBe(2)
         ->and($html)->not->toContain('data-test="chain-empty"')
@@ -48,7 +48,7 @@ test('from the first block on, the chain block shows the newest blocks as cubes 
 test('live, how it works, the rules in force, the change log and the season review sit in one closed disclosure at the end, and the ladders are one chip row', function () {
     keySeason();
 
-    $html = (string) $this->get(route('mining'))->assertOk()->getContent();
+    $html = (string) $this->get(route('mining.chain'))->assertOk()->getContent();
     $reference = str($html)->after('<details id="season-reference"')->toString();
 
     expect(substr_count($html, 'id="season-reference"'))->toBe(1)
@@ -67,7 +67,7 @@ test('live, the top miners beyond the shown rows fold into a disclosure instead 
     // Every win has its own winner, so each mined block is one miner.
     $miners = SeasonAttestation::query()->whereNotNull('height')->count();
 
-    $html = (string) $this->get(route('mining'))->assertOk()->getContent();
+    $html = (string) $this->get(route('mining.chain'))->assertOk()->getContent();
     $rest = str($html)->after('data-test="mining-miners-rest"')->before('</details>')->toString();
 
     expect($miners)->toBeGreaterThan(5)
@@ -79,7 +79,7 @@ test('live, the top miners beyond the shown rows fold into a disclosure instead 
 test('live, the phone keeps the win range in the pay caption while its stat tile is hidden there', function () {
     keySeason();
 
-    $html = (string) $this->get(route('mining'))->assertOk()->getContent();
+    $html = (string) $this->get(route('mining.chain'))->assertOk()->getContent();
     $range = trim((string) preg_replace('/\s+/', ' ', strip_tags(str($html)->after('data-test="stat-win-range"')->after('<b')->after('>')->before('</b>')->toString())));
 
     expect($range)->not->toBe('')

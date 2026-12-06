@@ -51,6 +51,7 @@ function publicPages(): array
         'chess lobby' => fn () => [route('chess.lobby'), []],
         'rocket league' => fn () => [route('games.rocket-league'), []],
         'mining' => fn () => [route('mining'), []],
+        'mining chain' => fn () => [route('mining.chain'), []],
         'chess ladder' => fn () => [route('ladder.show', ['chess', 'blitz']), []],
         'rocket league ladder' => fn () => [route('ladder.show', ['rocket-league', '2v2']), []],
         'player' => fn () => [route('players.show', User::factory()->create(['name' => 'satoshi'])->npub), ['ProfilePage']],

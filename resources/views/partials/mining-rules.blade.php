@@ -42,8 +42,14 @@
                     [$shareTerm, ChainOverview::sharesLine($inForce->shares)],
                     [__('Blocks per player a day'), collect($inForce->daily)->map(fn ($daily, $game) => ChainOverview::gameLabel((string) $game).' '.$daily)->implode(', ')],
                     [__('Blocks per pairing'), __(':day a day, :season in the season', ['day' => $inForce->pairLimitPerDay, 'season' => $inForce->pairLimitPerSeason])],
-                    [__('Same trust circle'), $inForce->subtree > 100 ? __('rule off') : __('no block from :percent %', ['percent' => $inForce->subtree])],
-                    [__('Real chess game'), __('from :moves moves', ['moves' => $inForce->moves])],
+                    [__('Same trust circle'), match (true) {
+                        $inForce->subtree > 100 => __('rule off'),
+                        $inForce->subtreePairLimit > 0 => trans_choice('from :percent %: :count block per pair and season|from :percent %: :count blocks per pair and season', $inForce->subtreePairLimit, ['percent' => $inForce->subtree]),
+                        default => __('no block from :percent %', ['percent' => $inForce->subtree]),
+                    }],
+                    // Rule 2 per game (ConsensusParameters::movesFor()): the default, then each game that differs.
+                    [__('Real game'), collect([__('from :moves moves', ['moves' => $inForce->moves]), ...collect($inForce->gameMoves)->reject(fn (int $moves): bool => $moves === $inForce->moves)
+                        ->map(fn (int $moves, string $game): string => \App\Support\GameNames::game($game).' '.__('from :moves moves', ['moves' => $moves]))->values()->all()])->implode(', ')],
                 ] as [$term, $value])
                     <tr class="max-sm:flex max-sm:flex-col max-sm:border-b max-sm:border-hairline max-sm:py-2">
                         <td class="whitespace-normal max-sm:h-auto max-sm:border-0 max-sm:p-0 max-sm:text-ink-2">{{ $term }}

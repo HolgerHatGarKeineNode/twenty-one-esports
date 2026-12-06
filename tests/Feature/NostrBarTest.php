@@ -132,7 +132,7 @@ test('a series match: the challenge as nevent, message to the other side for a c
 test('the season page and the stream page have the bar, with a follow of the league and no message', function () {
     $season = openSeason();
 
-    $mining = nostrBarOn($this->actingAs(User::factory()->create())->get(route('mining'))->assertOk()->getContent());
+    $mining = nostrBarOn($this->actingAs(User::factory()->create())->get(route('mining.chain'))->assertOk()->getContent());
     expect($mining['context'])->toBe('season')
         ->and($mining['entity'])->toStartWith('nevent1')
         ->and($mining['buttons'])->not->toContain('message')->toContain('follow');

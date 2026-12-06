@@ -82,6 +82,7 @@ function cardPages(): array
         'running chess game' => fn () => route('games.show', ChessGame::factory()->create(['number' => 25])),
         'live stream' => fn () => route('live'),
         'season' => fn () => route('mining'),
+        'season chain' => fn () => route('mining.chain'),
         'chess ladder' => fn () => route('ladder.show', ['chess', 'blitz']),
         'rocket league ladder' => fn () => route('ladder.show', ['rocket-league', '2v2']),
         'strongest' => fn () => route('ladder.strongest'),

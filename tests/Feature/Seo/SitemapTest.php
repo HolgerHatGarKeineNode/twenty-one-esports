@@ -66,7 +66,7 @@ test('the fixed pages come in both languages with their alternates', function ()
     $locs = sitemapLocs($xml);
 
     expect($locs)->toContain(route('home').'/', route('home').'/?lang=de', route('clans.index'), route('clans.index').'?lang=de',
-        route('matches.index'), route('chess.lobby'), route('games.rocket-league'), route('mining'), route('tournaments.index'), route('tournaments.index').'?lang=de',
+        route('matches.index'), route('chess.lobby'), route('games.rocket-league'), route('mining'), route('mining.chain'), route('tournaments.index'), route('tournaments.index').'?lang=de',
         route('ladder.show', ['chess', 'blitz']), route('ladder.show', ['rocket-league', '3v3']))
         ->and($xml)->toContain('<xhtml:link rel="alternate" hreflang="x-default" href="'.route('clans.index').'"/>');
 });

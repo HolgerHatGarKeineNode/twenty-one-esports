@@ -161,7 +161,7 @@ test('/mining and AdminSeason stay clean before Block 0, through the release, an
 
     $admin = chainPage($board, route('admin.season'), TestSigner::browserStub($board));
 
-    expect(chainProblems($admin, [route('mining'), route('admin.season')]))->toBe([]);
+    expect(chainProblems($admin, [route('mining.chain'), route('admin.season')]))->toBe([]);
 
     // Block 0 through the real signing path: retype the supply, sign the label.
     $admin->setViewportSize(1440, 900);
@@ -196,22 +196,22 @@ test('/mining and AdminSeason stay clean before Block 0, through the release, an
     BrowserWait::until($admin, '() => document.querySelector("[data-test=season-log]")?.innerText.includes("More reward for chess blitz.")', 10_000);
 
     expect($admin->evaluate('() => window.__errors'))->toBe([])
-        ->and(chainProblems($admin, [route('mining'), route('admin.season')]))->toBe([])
+        ->and(chainProblems($admin, [route('mining.chain'), route('admin.season')]))->toBe([])
         ->and(app(SeasonChains::class)->chain($season->refresh())->season->changes())->toHaveCount(1);
 });
 
 test('the reserve card shows the zap QR code inside the card at 375 and 1440 px, never the address, with a quiet console', function () {
     fakeWallet();
     openSeason();
-    $page = chainPage(User::factory()->create(), route('mining'));
+    $page = chainPage(User::factory()->create(), route('mining.chain'));
 
-    expect(chainProblems($page, [route('mining')]))->toBe([]);
+    expect(chainProblems($page, [route('mining.chain')]))->toBe([]);
 
     $sizes = [];
 
     foreach ([[375, 800], [1440, 900]] as [$width, $height]) {
         $page->setViewportSize($width, $height);
-        $page->goto(ComputeUrl::from(route('mining')));
+        $page->goto(ComputeUrl::from(route('mining.chain')));
         $sizes[$width] = $page->evaluate('() => { const card = document.querySelector("[data-test=mining-reserve]"); const c = card.getBoundingClientRect();'
             .' const q = document.querySelector("[data-test=reserve-zap-qr] svg").getBoundingClientRect();'
             .' return {qr: [Math.round(q.left - c.left), Math.round(c.right - q.right), Math.round(q.width), Math.round(q.height)], text: card.innerText}; }');
@@ -262,9 +262,9 @@ test('the Season page supply chart fits, reads out on hover and focus at 375 and
         chainBlock($season->id, $height, $players[$height % 4], $players[($height + 1) % 4], CarbonImmutable::now()->subDays(19 - 3 * $height), 1 + $height);
     }
     $viewer = User::factory()->create();
-    $page = chainPage($viewer, route('mining'));
+    $page = chainPage($viewer, route('mining.chain'));
 
-    expect(chainProblems($page, [route('mining')]))->toBe([]);
+    expect(chainProblems($page, [route('mining.chain')]))->toBe([]);
 
     $measured = [];
     foreach ([['en', 1440, 900, 260], ['en', 375, 800, 200], ['de', 375, 800, 200]] as [$locale, $width, $height, $plotHeight]) {
@@ -272,7 +272,7 @@ test('the Season page supply chart fits, reads out on hover and focus at 375 and
             $page->goto(ComputeUrl::from(route('locale.switch', 'de')));
         }
         $page->setViewportSize($width, $height);
-        $page->goto(ComputeUrl::from(route('mining')));
+        $page->goto(ComputeUrl::from(route('mining.chain')));
         $data = $page->evaluate(SUPPLY_MEASURE);
         $measured["{$locale}-{$width}"] = $data;
 
@@ -300,7 +300,7 @@ test('the Season page supply chart fits, reads out on hover and focus at 375 and
     $season->forceFill(['genesis_at' => now()->subDays(30), 'ends_at' => now()->subHour()])->save();
     $page->goto(ComputeUrl::from(route('locale.switch', 'en')));
 
-    expect(chainProblems($page, [route('mining')]))->toBe([])
+    expect(chainProblems($page, [route('mining.chain')]))->toBe([])
         ->and($page->evaluate('() => document.querySelector("[data-test=mining]").dataset.state'))->toBe('between');
 });
 
@@ -519,7 +519,7 @@ test('AdminSeason P38: the board plans the next season and releases it with the 
         ->and($season->previous_season_id)->toBe($preSeason->id)
         // 1029: 29 × 0.5 = 14.5 rounds to 15; 971: −14.5 rounds to −15.
         ->and($seeds)->toBe([1015, 985])
-        ->and(chainProblems($page, [route('admin.season'), route('mining')]))->toBe([]);
+        ->and(chainProblems($page, [route('admin.season'), route('mining.chain')]))->toBe([]);
 });
 
 test('AdminSeason P43: the chain draft form and "What Block 0 signs" stay clean and inside 375 and 1440 px, and a save round-trips', function () {
@@ -617,7 +617,7 @@ test('AdminSeason P37: an admin voids a block, approves the settlement and pays 
         .' return [name, Math.round(r.left), Math.round(r.right), Math.round(r.width), Math.round(r.height), Math.round(box.getBoundingClientRect().right)]; })';
     $sizes = [];
 
-    expect(chainProblems($page, [route('admin.season'), route('mining')]))->toBe([]);
+    expect(chainProblems($page, [route('admin.season'), route('mining.chain')]))->toBe([]);
 
     foreach ([[375, 800], [1440, 900]] as [$width, $height]) {
         $page->setViewportSize($width, $height);
@@ -686,10 +686,10 @@ test('AdminSeason P37: an admin voids a block, approves the settlement and pays 
         ->and(SeasonPayout::query()->where('status', 'paid')->count())->toBe(2)
         ->and(SeasonPayout::query()->where('pubkey', $bob->pubkey)->sole()->reason)->toBe('no_lud16')
         ->and($page->evaluate('() => window.__errors'))->toBe([])
-        ->and(chainProblems($page, [route('admin.season'), route('mining')]))->toBe([]);
+        ->and(chainProblems($page, [route('admin.season'), route('mining.chain')]))->toBe([]);
 
     // /mining lists the two paid payouts, never an address.
-    $page->goto(ComputeUrl::from(route('mining')));
+    $page->goto(ComputeUrl::from(route('mining.chain')));
     expect($page->evaluate('() => document.querySelectorAll("[data-test=mining-season-payout]").length'))->toBe(2)
         ->and($page->evaluate('() => document.body.innerText'))->not->toContain('@wallet.example')
         ->and($page->evaluate('() => document.querySelector("[data-test=mining-voids]").innerText'))->toContain('Second win of the same pairing within minutes.');

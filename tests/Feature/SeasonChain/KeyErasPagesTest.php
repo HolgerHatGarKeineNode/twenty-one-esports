@@ -60,7 +60,7 @@ test('with chess in era 2 and the board games in era 1, /mining, the home card a
 
     // Mutation: one era for the whole season (every key read in the lowest era a key stands in) turns chess to 2,100
     // on all three pages.
-    $mining = (string) $this->get(route('mining', ['lang' => $locale]))->assertOk()->getContent();
+    $mining = (string) $this->get(route('mining.chain', ['lang' => $locale]))->assertOk()->getContent();
     $chess = keyText($mining, 'key-halving', 'chess');
     $boards = keyText($mining, 'key-halving', 'board-games');
 
@@ -108,7 +108,7 @@ test('the halving line of a game counts the sats and the wins to its next halvin
         ->and([$keys['board-games']['era'], $keys['board-games']['to_halving'], $keys['board-games']['wins'], $keys['board-games']['wins_key']])->toBe([1, 1050, 1, 'blockli/blitz'])
         ->and($keys['chess']['modes'])->toBe(['chess/blitz' => ['pays' => 1050, 'wins' => 2], 'chess/rapid' => ['pays' => 1575, 'wins' => 1]]);
 
-    $mining = (string) $this->get(route('mining', ['lang' => $locale]))->assertOk()->getContent();
+    $mining = (string) $this->get(route('mining.chain', ['lang' => $locale]))->assertOk()->getContent();
     $home = (string) $this->get(route('home', ['lang' => $locale]))->assertOk()->getContent();
 
     expect(keyText($mining, 'key-halving', 'chess'))->toContain($lines['chess'])
@@ -128,7 +128,7 @@ test('the halving line of a game counts the sats and the wins to its next halvin
         // The one era of the board games is their last: no halving follows, the key closes.
         ->and($keys['board-games']['last'])->toBeTrue();
 
-    $mining = (string) $this->get(route('mining', ['lang' => $locale]))->assertOk()->getContent();
+    $mining = (string) $this->get(route('mining.chain', ['lang' => $locale]))->assertOk()->getContent();
 
     expect($mining)->toContain('data-test="key-halving" data-key="chess" data-era="closed"')
         ->and(keyText($mining, 'key-halving', 'chess'))->toContain($lines['closed'])->not->toContain($lines['next'])
@@ -144,7 +144,7 @@ test('the halvings that happened are listed under the supply chart: a game that 
     $closed = keySeason(['eras' => 1]);
     keyWins($closed, ['chess/blitz', 'chess/blitz', 'chess/blitz', 'chess/blitz']);
     $day = fn (Season $season, int $minutes): string => CarbonImmutable::instance($season->genesis_at)->addMinutes($minutes)->setTimezone(PreSeason::timezoneFor(null))->locale($locale)->translatedFormat('D j M');
-    $done = fn (): string => trim((string) preg_replace('/\s+/', ' ', strip_tags(str(html_entity_decode((string) $this->get(route('mining', ['lang' => $locale]))->assertOk()->getContent()))
+    $done = fn (): string => trim((string) preg_replace('/\s+/', ' ', strip_tags(str(html_entity_decode((string) $this->get(route('mining.chain', ['lang' => $locale]))->assertOk()->getContent()))
         ->after('data-test="mining-halvings-done">')->before('</ul>')->toString())));
 
     expect(array_map(fn (array $halving): array => [$halving['key'], $halving['era'], $halving['entered'], $halving['closed']], app(ChainOverview::class)->live($closed)['curve']['halvings']))
@@ -208,12 +208,12 @@ test('no page of the season names a date for a halving to come: the schedule has
     $board = User::factory()->withPubkey((new TestSigner)->pubkey)->create();
     config(['esports.board' => [NostrKeys::hexToNpub($board->pubkey)]]);
 
-    $mining = html_entity_decode((string) $this->get(route('mining'))->assertOk()->getContent());
+    $mining = html_entity_decode((string) $this->get(route('mining.chain'))->assertOk()->getContent());
     $admin = html_entity_decode(Livewire::actingAs($board)->test('pages::admin.season')->html());
     $home = html_entity_decode((string) $this->get(route('home'))->assertOk()->getContent());
 
     // Mutation: the "From" column put back into the pay table turns the first line red.
-    foreach (['/mining' => $mining, 'admin' => $admin, 'home' => $home] as $where => $html) {
+    foreach (['/mining/chain' => $mining, 'admin' => $admin, 'home' => $home] as $where => $html) {
         expect($html)->not->toContain('next halving on', $where)->not->toContain('last era', $where)->not->toContain('>From<', $where)->not->toContain('Era ends', $where)
             ->not->toContain('Share cap', $where)->not->toContain('halving each era', $where);
     }

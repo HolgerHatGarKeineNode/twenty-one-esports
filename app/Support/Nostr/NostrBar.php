@@ -146,7 +146,7 @@ final readonly class NostrBar
         return new self(
             'season',
             $genesis === null ? null : NostrKeys::nevent($genesis->event_id, $genesis->pubkey, $genesis->kind),
-            route('mining'),
+            route('mining.chain'),
             $league === null ? null : ['pubkey' => $league, 'name' => 'TWENTY ONE esports'],
             $zapQr,
             message: false,

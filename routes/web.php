@@ -214,8 +214,10 @@ Route::middleware('auth')->group(function () {
 Route::view('ladder/strongest', 'pages.ladder.strongest')->name('ladder.strongest');
 Route::livewire('ladder/{game}/{mode}', 'pages::ladder.show')->name('ladder.show');
 
-// The season chain (P7c): tip, supply, eras, blocks and rules; the rest state before Block 0.
+// The Season 1 wizard (plan "Season 1 matchmaking wizard", P4): game, mode, opponent with a verdict per rule, start.
 Route::livewire('mining', 'pages::mining')->name('mining');
+// The season chain (P7c, at /mining until P4 of the wizard plan): tip, supply, eras, blocks and rules; the rest state before Block 0.
+Route::livewire('mining/chain', 'pages::mining.chain')->name('mining.chain');
 
 Route::livewire('matches', 'pages::matches.index')->name('matches.index');
 Route::livewire('matches/{match}', 'pages::matches.show')->whereNumber('match')->name('matches.show');

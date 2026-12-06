@@ -341,7 +341,7 @@ test('a rule change during the season cannot add a game Block 0 gave no share, w
 });
 
 test('the Season page, the rules and the countdown read the saved draft; before one is saved they name no supply', function () {
-    $this->get(route('mining'))->assertOk()->assertDontSee('data-test="home-supply"', false);
+    $this->get(route('mining.chain'))->assertOk()->assertDontSee('data-test="home-supply"', false);
     $this->get(route('rules'))->assertOk()->assertDontSee('Supply, the most paid out after the season');
 
     $this->travelTo(CarbonImmutable::parse('2026-10-01T12:00:00Z'));
@@ -349,7 +349,7 @@ test('the Season page, the rules and the countdown read the saved draft; before 
 
     // Home: the countdown to the saved Block 0; the Season page: the supply, the genesis message and the rules.
     $this->get(route('home'))->assertOk()->assertSee('data-state="countdown"', false);
-    $this->get(route('mining'))->assertOk()
+    $this->get(route('mining.chain'))->assertOk()
         ->assertSee('1,234,567', false)
         ->assertSee('Up to 1')
         ->assertSee('nothing is set aside before')

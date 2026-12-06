@@ -112,6 +112,8 @@ return [
     'stacker/⚡play.blade.php' => ['T1 + T2 Vollbild', 'PlayFrame › Blockfill spielen, im Browser gemessen'],
     'stacker/⚡replay.blade.php' => ['Viewer', 'BlockfillReplay › Blockfill-Replay'],
     'stacker/⚡replays.blade.php' => ['T5 + Viewer', 'BlockfillReplays › BlockfillReplays'],
+    // The season chain, the former /mining moved unchanged (plan "Season 1 matchmaking wizard", P4).
+    'mining/⚡chain.blade.php' => ['T14', 'SeasonLive › SeasonLive'],
     'styleguide.blade.php' => ['-', null],
     'testing/js-throw.blade.php' => ['-', null],
     'tournaments/⚡archive.blade.php' => ['T6, T14', 'Archive › Archive'],
@@ -124,5 +126,6 @@ return [
     'tournaments/⚡signup.blade.php' => ['T6 Anmeldung', 'TournamentSignup › TournamentSignup'],
     'tournaments/⚡tv.blade.php' => ['Overlay', null],
     '⚡live.blade.php' => ['T12', 'Live › Live'],
-    '⚡mining.blade.php' => ['T14', 'Season › Season'],
+    // The Season 1 wizard (plan "Season 1 matchmaking wizard", P3/P4): boards MiningWizard (desktop), MiningWizardPhone and MiningWizardStates.
+    '⚡mining.blade.php' => ['T8 + T10, parts T4/T14', 'MiningWizard › MiningWizard'],
 ];

@@ -89,7 +89,7 @@ test('in German an admin reads chess in era 2 and the board games in era 1 on /m
 
     $phone = $width < 1024;
     $pages = [
-        'mining' => [route('mining', [], false), '[data-test=mining-keys]', '[data-test=key-halving]', '[data-test=key-era], [data-test=key-mined], [data-test=key-pays], [data-test=key-next-halving]'],
+        'mining' => [route('mining.chain', [], false), '[data-test=mining-keys]', '[data-test=key-halving]', '[data-test=key-era], [data-test=key-mined], [data-test=key-pays], [data-test=key-next-halving]'],
         // The start page: the season table from lg on, the lines under "Season" on a phone (the game of the big tag has no line of its own there).
         'home' => $phone
             ? ['/', '[data-test=home-season-phone]', '[data-test=season-phone-key]', '[data-test=season-phone-pays] span, [data-test=season-phone-key]']

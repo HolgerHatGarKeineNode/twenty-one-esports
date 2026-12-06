@@ -17,6 +17,7 @@ use App\Models\User;
 use App\Providers\AppServiceProvider;
 use App\Support\Navigation\ShellNavigation;
 use App\Support\Nostr\SignedEvent;
+use App\Support\SeasonChain\Opponents;
 use App\Support\SeasonChain\Seasons;
 use App\Support\Series\Ladders;
 use Illuminate\Database\Eloquent\Model;
@@ -227,7 +228,12 @@ const PAGE_BUDGETS = [
     // blocks, one query each whatever the number of opponents. With a trust run (production) see the budget below.
     // +1 for the player (plan "Season vs. Casual", P4): "Your path to Season 1" replaced the trust and opponents chips;
     // the open-ladder game played most for the primary button (chess games, board games grouped by game) costs one more.
-    'mining' => [23, 59],
+    // At /mining/chain since plan "Season 1 matchmaking wizard", P4: the page moved unchanged, so the budget did too.
+    'mining.chain' => [23, 59],
+    // The Season 1 wizard (plan "Season 1 matchmaking wizard", P4), measured 2026-12-06 with no game chosen: the guest gets
+    // the login card; the player (no trust run in this world) his path strip (trust facts, own list, who lists back) and
+    // the not-Trusted card. With a trust run, a game chosen and opponents to check, see WIZARD_CHECK_BUDGET below.
+    'mining' => [2, 36],
     'games.index' => [5, 36],
     // +8 (plan "Refactor und Design-Revamp", P7, Mempool.dc.html): "gerade eben" (latest moves, results and checked runs,
     // HomeBoard::ticker()) and the proud moments (HomeBoard::pride()) the start page shows too; the advanced statistics
@@ -254,6 +260,7 @@ test('the hot routes stay within their total query budget, as a guest and as the
         'matches.room' => route('matches.room', $world['series']),
         'live' => route('live'),
         'clans.index' => route('clans.index'),
+        'mining.chain' => route('mining.chain'),
         'mining' => route('mining'),
         'games.index' => route('games.index'),
         'matches.index' => route('matches.index'),
@@ -326,7 +333,7 @@ test('a closed rapid ladder costs no more queries than an open one, on every pag
         'chess.lobby' => route('chess.lobby'),
         'players.show' => route('players.show', $world['player']->npub),
         'rules' => route('rules'),
-        'mining' => route('mining'),
+        'mining.chain' => route('mining.chain'),
     ];
 
     $open = array_map(fn (string $uri): int => budgetLoad($uri)['queries'], $uris);
@@ -372,10 +379,61 @@ test('the live hero of /mining stays within its budget once a trust run exists',
         'trust_run_id' => $run->id, 'nostr_event_id' => $assertion->id, 'event_id' => $assertion->event_id]);
     $this->actingAs($world['player']);
 
-    $load = budgetLoad(route('mining'));
+    $load = budgetLoad(route('mining.chain'));
 
     expect($load['html'])->toContain('data-test="season-path-step" data-key="trust" data-done="true"')
         ->and($load['queries'])->toBeLessThanOrEqual(MINING_PLAYER_WITH_TRUST_RUN_BUDGET);
+});
+
+/*
+| The wizard with a game chosen (plan "Season 1 matchmaking wizard", P4): every candidate's verdict comes from one
+| RatedPairCheck::checkMany() read, so eight opponents cost the queries of two.
+*/
+/** /mining with chess blitz chosen and mutual opponents to check, for a Trusted viewer; measured on 2026-12-06. */
+const WIZARD_CHECK_BUDGET = 57;
+
+test('the wizard with a game chosen stays within its budget, and eight opponents cost no more queries than two', function () {
+    $this->travelTo(now()->setTime(12, 0));
+    config(['esports.league.nsec' => (new TestSigner)->secret, 'esports.chess.rated_queue' => true, 'esports.fair_play.profile_standard.enabled' => false]);
+    $season = openSeason();
+    $trust = new TestSigner;
+    $anchors = NostrEvent::fromSigned(SignedEvent::fromInput($trust->sign(30000, [['d', 'esports/x/anchors'], ['alt', 'anchors']])));
+    $run = TrustRun::query()->create(['season_id' => $season->id, 'trust_pubkey' => $trust->pubkey, 'anchor_list_nostr_event_id' => $anchors->id,
+        'anchors' => 0, 'lists' => 0, 'ranked' => 0, 'published' => 0, 'computed_at' => now()]);
+    $player = function (int $n) use ($trust, $run, $anchors): array {
+        $signer = new TestSigner;
+        $user = User::factory()->withPubkey($signer->pubkey)->create(['name' => 'p'.$n]);
+        $assertion = NostrEvent::fromSigned(SignedEvent::fromInput($trust->sign(30382, [['d', $user->pubkey], ['p', $user->pubkey], ['rank', '80'], ['alt', 'rank']])));
+        TrustRank::query()->create(['pubkey' => $user->pubkey, 'rank' => 80, 'raw' => 1.0, 'anchor' => 'root-'.$n, 'anchor_share' => 100, 'anchor_list_event_id' => $anchors->event_id,
+            'trust_run_id' => $run->id, 'nostr_event_id' => $assertion->id, 'event_id' => $assertion->event_id]);
+
+        return [$user, $signer];
+    };
+    $opponents = app(Opponents::class);
+    $add = function (array $a, array $b) use ($opponents): void {
+        $opponents->add($a[0], $b[0], $a[1]->signTemplates($opponents->prepareAdd($a[0], $b[0])));
+        $this->travel(1)->seconds();
+    };
+    $viewer = $player(0);
+    $mutual = function (int $from, int $to) use ($player, $add, $viewer): void {
+        foreach (range($from, $to) as $n) {
+            $opponent = $player($n);
+            $add($viewer, $opponent);
+            $add($opponent, $viewer);
+        }
+    };
+    $this->actingAs($viewer[0]);
+    $uri = route('mining', ['game' => 'chess', 'mode' => 'blitz']);
+
+    $mutual(1, 2);
+    $two = budgetLoad($uri);
+    $mutual(3, 8);
+    $eight = budgetLoad($uri);
+
+    expect(substr_count($two['html'], 'data-test="wizard-opponent"'))->toBe(2)
+        ->and(substr_count($eight['html'], 'data-test="wizard-opponent"'))->toBe(8)
+        ->and($eight['queries'])->toBe($two['queries'])
+        ->and($eight['queries'])->toBeLessThanOrEqual(WIZARD_CHECK_BUDGET);
 });
 
 /*

@@ -184,7 +184,7 @@ test('the primary button of /mining names and links the open ladder game the pla
     choiceBoardGames(3, NineMensMorris::SLUG, 'correspondence', $anna, $bert);
     ChessGame::factory()->create(['white_id' => $anna->id, 'black_id' => $bert->id]);
 
-    $html = html_entity_decode((string) $this->actingAs($anna)->get(route('mining'))->assertOk()->getContent());
+    $html = html_entity_decode((string) $this->actingAs($anna)->get(route('mining.chain'))->assertOk()->getContent());
     preg_match('/<a href="([^"]+)" class="rv-b h-\[52px\] px-6" data-test="mining-primary" data-variant="rated" data-game="([a-z-]+)">([^<]+)</', $html, $primary);
 
     expect(array_slice($primary, 1))->toBe([route('board.lobby', NineMensMorris::SLUG), NineMensMorris::SLUG, "Play rated Nine Men's Morris"]);
@@ -199,7 +199,7 @@ test('without a game of their own the button leads to the game the league played
     // Older than 14 days: does not count.
     ChessGame::factory()->count(5)->create(['white_id' => $bert->id, 'black_id' => $cleo->id, 'created_at' => now()->subDays(20)]);
 
-    $html = (string) $this->actingAs($anna)->get(route('mining'))->assertOk()->getContent();
+    $html = (string) $this->actingAs($anna)->get(route('mining.chain'))->assertOk()->getContent();
 
     // Anna cannot play rated yet: her first open step is the primary action, the game the casual secondary one (design-lead review, finding 4).
     expect($html)->toContain('data-test="mining-secondary" data-game="'.Blockli::SLUG.'"');

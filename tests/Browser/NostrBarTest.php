@@ -170,7 +170,7 @@ test('the bar is on every kind of page, with 44 px targets, no overflow and a cl
         'game' => route('games.show', $game, false),
         'match' => route('matches.show', $match->number, false),
         'room' => route('matches.room', $match, false),
-        'season' => route('mining', absolute: false),
+        'season' => route('mining.chain', absolute: false),
         'stream' => route('live', absolute: false),
     ];
 

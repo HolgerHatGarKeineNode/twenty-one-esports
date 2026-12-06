@@ -1,944 +1,895 @@
 <?php
 
-use App\Models\Season;
-use App\Models\SeasonBlockVoid;
-use App\Models\SeasonPayout;
+use App\Games\GameRegistry;
+use App\Models\BoardGame;
+use App\Models\Clan;
 use App\Models\User;
 use App\Support\Badges\BadgeCopy;
-use App\Support\Cards\ShareCard;
-use App\Support\Cards\ShareMoments;
+use App\Support\Board\RatedBoard;
+use App\Support\Chess\ChessModes;
 use App\Support\Chess\RatedChess;
-use App\Support\Engagement\HomeBoard;
 use App\Support\GameNames;
-use App\Support\Nostr\NostrKeys;
+use App\Support\Hyper\HyperMining;
 use App\Support\PageMeta;
-use App\Support\PreSeason;
-use App\Support\Prizes\PoolInvoices;
-use App\Support\QrCode;
-use App\Support\Rating\LadderBoard;
-use App\Support\SeasonChain\ChainOverview;
+use App\Support\SeasonChain\ConsensusRule;
+use App\Support\SeasonChain\Opponents;
+use App\Support\SeasonChain\RatedPairCheck;
+use App\Support\SeasonChain\RatedPairVerdict;
 use App\Support\SeasonChain\RatedTrustGate;
-use App\Support\SeasonChain\SeasonRelease;
-use App\Support\SeasonChain\SeasonPath;
-use App\Support\SeasonChain\SeasonSettlement;
 use App\Support\SeasonChain\Seasons;
+use App\Support\SeasonChain\TrustFacts;
 use Carbon\CarbonImmutable;
-use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\On;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
 /*
- * /mining, the Season page (Mining.dc.html, MobileMining.dc.html), from the
- * real chain (P7c, P33): the supply mined over time with the forecast, the
- * era schedule with what a win pays, the latest blocks, the top miners, why
- * wins did not mine, the league reserve with its zaps, the payout rules, the
- * season review and the rules in force with their change log. Between
- * seasons: the ended season as it closed. Before Block 0: the rest state
- * with the countdown and the chain draft of the board (ChainDraft), which it
- * releases.
+ * /mining, the Season 1 wizard (plan "Season 1 matchmaking wizard", P4; canvas boards MiningWizard,
+ * MiningWizardPhone and MiningWizardStates; templates T8 + T10, rules R1, R3, R8, R12, R13, R14, R15, R16):
+ * the viewer's own trust path, then game, mode and opponent, each opponent with the verdict of
+ * RatedPairCheck (the consensus rules known before a match, checked now), and the start of the rated
+ * match on the game's real path. The season chain that stood here moved to /mining/chain.
  *
- * Amounts are configured, mined, or received per zap; no pot ever shows a
- * wallet balance. The reserve is zapped through a QR code of the league's
- * LNURL, never its Lightning address as text (P39).
+ * Candidates (bounded, at most CANDIDATES): everyone the viewer lists, everyone who lists the viewer,
+ * then the viewer's opponents of their latest RECENT chess and RECENT board games, in that order of
+ * relation (mutual, asked you, waiting, played before). The verdicts of all of them come from one
+ * RatedPairCheck::checkMany() read.
  *
- * P37: between seasons the review's corrections (block and public reason)
- * and the season payouts that were paid, each with its Payout (2157); paid
- * amounts only, never what is still owed or what a wallet holds.
+ * Privacy (no-public-profile-linking): an opponent's trust rank number shows only when the two list
+ * each other or the opponent lists the viewer; otherwise "not Trusted yet" without a number. The same
+ * holds for the name of a shared trust circle's anchor.
+ *
+ * State in the URL (`?game=&mode=&opponent=<npub>`), so another page can preselect; a value that does
+ * not fit (a game that does not mine, a mode of another game, a player who is no candidate) is ignored.
  */
 new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
 {
+    /** At most this many opponents are checked and listed. */
+    public const CANDIDATES = 24;
+
+    /** The latest games per table (chess, board) whose opponents count as "played before". */
+    public const RECENT = 30;
+
+    /** The order of the opponent groups: fitting first, then once, then blocked by reason. */
+    public const GROUPS = ['fits', 'once', 'list', 'trust', 'circle', 'today', 'day', 'season', 'clan', 'game'];
+
+    #[Url]
+    public ?string $game = null;
+
+    #[Url]
+    public ?string $mode = null;
+
+    #[Url]
+    public ?string $opponent = null;
+
     public function rendering(\Illuminate\View\View $view): void
     {
-        $view->title(__('Season'));
-        app(PageMeta::class)->describe(__('Season'), __('Every fair rated win is a block, counted in the order the league saves results. The reward of a game halves as that game mines its share; the sats are paid once, after the season review.'));
-        app(\App\Support\PageMeta::class)->card(fn () => \App\Support\Cards\PageCard::page('mining'));
+        $view->title($this->heading());
+        app(PageMeta::class)->describe($this->heading(), __('Pick a game, a mode and an opponent: the wizard checks every Season rule before the match and starts the rated game.'));
+        app(PageMeta::class)->card(fn () => \App\Support\Cards\PageCard::page('mining'));
+    }
+
+    public function heading(): string
+    {
+        $season = Seasons::live() ?? Seasons::latest();
+
+        return __('Mine :season', ['season' => BadgeCopy::season($season?->slug ?? 'pre-season')]);
+    }
+
+    public function pickGame(string $slug): void
+    {
+        $tile = collect($this->games)->firstWhere('slug', $slug);
+
+        if ($tile === null) {
+            return;
+        }
+
+        $this->game = $slug;
+        // A game with one mode needs no choice.
+        $this->mode = count($tile['modes']) === 1 ? (string) array_key_first($tile['modes']) : null;
+        $this->opponent = null;
+        unset($this->tile, $this->chosenMode, $this->verdicts, $this->selected);
+    }
+
+    public function pickMode(string $mode): void
+    {
+        if ($this->tile === null || ! isset($this->tile['modes'][$mode])) {
+            return;
+        }
+
+        $this->mode = $mode;
+        $this->opponent = null;
+        unset($this->chosenMode, $this->verdicts, $this->selected);
+    }
+
+    public function pickOpponent(string $npub): void
+    {
+        $this->opponent = $npub;
+        unset($this->selected);
+    }
+
+    /** Back to a step: the game (everything after it is chosen again) or the mode. */
+    public function change(string $step): void
+    {
+        if ($step === 'game') {
+            $this->game = null;
+        }
+
+        $this->mode = null;
+        $this->opponent = null;
+        unset($this->tile, $this->chosenMode, $this->verdicts, $this->selected);
+    }
+
+    /** An add or accept in an opponent card (⚡opponent-button) changes the verdicts: render again. */
+    #[On('opponent-list-changed')]
+    public function listsChanged(): void
+    {
+        unset($this->lists, $this->candidates, $this->verdicts, $this->selected);
     }
 
     /**
-     * The live season, else the latest ended one as it closed, else the draft.
+     * The games that mine now, in the registry's display order (R19), each with the sats a win pays per
+     * mode: RatedChess::rewardsNow(), RatedBoard::rewardsNow() and HyperMining::rewardNow(), the lobbies'
+     * figures. Series games mine nothing at Block 0; they stand in one tile of their own (`series`).
      *
-     * @return array<string, mixed>
+     * @return list<array{slug: string, name: string, kind: 'chess'|'board'|'hyper', modes: array<string, int>, max: int}>
      */
     #[Computed]
-    public function chain(): array
+    public function games(): array
     {
-        $season = Seasons::live();
-
-        if ($season !== null) {
-            return app(ChainOverview::class)->live($season);
+        if (Seasons::live() === null) {
+            return [];
         }
 
-        $ended = Seasons::latest();
+        $registry = app(GameRegistry::class);
+        $tiles = [];
 
-        return $ended === null ? app(ChainOverview::class)->draft() : app(ChainOverview::class)->ended($ended);
-    }
-
-    /**
-     * The ended season's corrections, paid payouts and what is owed (P37),
-     * null while a season is live or before Block 0. Before the approval
-     * `owed` is the review's replay with the voids so far (it may still
-     * change); after it, the approved payouts. Amounts owed or paid only,
-     * never a wallet balance.
-     *
-     * @return array{paid: Collection<int, SeasonPayout>, voids: Collection<int, SeasonBlockVoid>, approved: bool, owed: int, owed_players: int, paid_sats: int}|null
-     */
-    #[Computed]
-    public function settlement(): ?array
-    {
-        $season = $this->chain['season'];
-
-        if (! $season instanceof Season || Seasons::state() !== 'between') {
-            return null;
-        }
-
-        $paid = SeasonSettlement::paid($season);
-        $approved = $season->settlement_approved_at !== null;
-
-        if ($approved) {
-            $owed = (int) $season->payouts()->sum('amount_sats');
-            $players = $season->payouts()->count();
-        } else {
-            $rows = array_filter(app(SeasonSettlement::class)->review($season)['rows'], fn (array $row): bool => $row['payout'] > 0);
-            $owed = array_sum(array_column($rows, 'payout'));
-            $players = count($rows);
-        }
-
-        return ['paid' => $paid, 'voids' => $season->blockVoids()->orderBy('height')->get(), 'approved' => $approved,
-            'owed' => $owed, 'owed_players' => $players, 'paid_sats' => (int) $paid->sum('amount_sats')];
-    }
-
-    /**
-     * The game the live hero's primary button leads to for the viewer (SeasonPath::gameToMine()), read once per render:
-     * the hero and standing() both need it, and each read costs two queries (PageQueryBudgetTest).
-     *
-     * @return array{slug: string, name: string, href: string, rated: bool}|null
-     */
-    #[Computed]
-    public function toMine(): ?array
-    {
-        $user = auth()->user();
-
-        return $user instanceof User ? SeasonPath::gameToMine($user) : null;
-    }
-
-    /**
-     * The viewer's blocks today against the daily limit (plan "mining-page-clarity" P2, canvas SeasonLive, NEU
-     * (Scope) approved 2026-11-20), the one chip left beside "Your path to Season 1" (plan "Season vs. Casual", P4:
-     * x-season.path took over the trust and opponents chips, with every step and its fix), for the game the primary
-     * button leads to (SeasonPath::gameToMine(); chess without one; design-lead review, finding 4). Only the viewer
-     * sees it, never a guest or another player; null without a daily limit. Scalars only.
-     *
-     * @return list<array{key: string, state: 'ok'|'bad'|'wait', label: string, href: string|null, cta: string|null, title: string|null}>|null
-     */
-    #[Computed]
-    public function standing(): ?array
-    {
-        $user = auth()->user();
-        $season = Seasons::live();
-
-        if (! $user instanceof User || $season === null) {
-            return null;
-        }
-
-        $chips = [];
-
-        $inForce = $this->chain['in_force'];
-        $game = $this->toMine['slug'] ?? 'chess';
-        $limit = $inForce->dailyLimitFor($game);
-
-        if ($limit !== null) {
-            // Consensus rule 5 counts a player's blocks of the game's share group per UTC day.
-            $shareKey = $inForce->shareKey($game);
-            $today = $season->attestations()->whereNotNull('height')->where('attested_at', '>=', CarbonImmutable::now()->utc()->startOfDay())->get(['game', 'candidate'])
-                ->filter(fn ($block): bool => $inForce->shareKey((string) $block->game) === $shareKey && in_array($user->pubkey, $block->winners(), true))->count();
-            $chips[] = ['key' => 'today', 'state' => $today >= $limit ? 'bad' : 'ok', 'label' => __(':game today :count of :limit blocks', ['game' => ChainOverview::gameLabel($shareKey), 'count' => $today, 'limit' => $limit]),
-                'href' => null, 'cta' => null, 'title' => $today >= $limit ? __('The daily limit is reached; the next block counts from midnight UTC.') : null];
-        }
-
-        return $chips === [] ? null : $chips;
-    }
-
-    /**
-     * The cheapest and the dearest win that mines now, over every mode of every game with a share: the figures the
-     * stream's season slides read from the same ChainOverview::keys() rows (SeasonSlides::sharePays()).
-     *
-     * @param  array<string, array{modes: array<string, array{pays: int}>}>  $keys
-     * @return array{0: int, 1: int}|null
-     */
-    protected function winRange(array $keys): ?array
-    {
-        $pays = [];
-
-        foreach ($keys as $key) {
-            foreach ($key['modes'] as $weightKey => $mode) {
-                if (ChainOverview::mines((string) $weightKey) && $mode['pays'] > 0) {
-                    $pays[] = (int) $mode['pays'];
-                }
-            }
-        }
-
-        return $pays === [] ? null : [min($pays), max($pays)];
-    }
-
-    /**
-     * The ladders of the league per game (Season.dc.html "Ladders"): the registry's display order, each game's modes
-     * and the page its first ladder opens; the score games keep leaderboards, not ladders.
-     *
-     * @return list<array{slug: string, name: string, modes: string, href: string}>
-     */
-    #[Computed]
-    public function ladders(): array
-    {
-        $registry = app(\App\Games\GameRegistry::class);
-        $rows = [];
-
-        foreach ($registry->all() as $slug => $game) {
-            $row = match ($game->kind()) {
-                \App\Games\GameKind::Score => null,
-                \App\Games\GameKind::Strategy => \Illuminate\Support\Facades\Route::has('hyper.ladder') ? ['modes' => __('Season ladder'), 'href' => route('hyper.ladder')] : null,
-                \App\Games\GameKind::Arcade => \Illuminate\Support\Facades\Route::has('pong.ladder') ? ['modes' => 'Elo', 'href' => route('pong.ladder')] : null,
-                default => (function () use ($slug, $game): ?array {
-                    $modes = $slug === 'chess' ? \App\Support\Chess\ChessModes::all() : array_keys($game->modes());
-
-                    return $modes === [] ? null : [
-                        'modes' => implode(', ', array_map(fn (string $mode): string => $slug === 'chess' ? \App\Support\Chess\ChessModes::short($mode) : GameNames::mode($slug, $mode), $modes)),
-                        'href' => route('ladder.show', [$slug, $modes[0]]),
-                    ];
-                })(),
+        foreach (array_keys($registry->all()) as $slug) {
+            [$kind, $modes] = match (true) {
+                $slug === 'chess' => ['chess', collect(ChessModes::all())->mapWithKeys(fn (string $mode): array => [$mode => RatedChess::rewardsNow()[$mode] ?? 0])->filter()->all()],
+                $registry->isBoard($slug) => ['board', RatedBoard::rewardsNow($slug, array_keys($registry->find($slug)->modes()))],
+                $slug === HyperMining::GAME => ['hyper', collect(array_keys($registry->find($slug)->modes()))->mapWithKeys(fn (string $mode): array => [$mode => HyperMining::rewardNow($mode)])->filter()->all()],
+                default => [null, []],
             };
 
-            if ($row !== null) {
-                $rows[] = ['slug' => $slug, 'name' => GameNames::game($slug), ...$row];
+            if ($kind !== null && $modes !== []) {
+                $tiles[] = ['slug' => $slug, 'name' => GameNames::game($slug), 'kind' => $kind, 'modes' => $modes, 'max' => max($modes)];
             }
         }
 
-        return $rows;
+        return $tiles;
+    }
+
+    /** The series games' names, for the one tile "Series games do not mine yet". @return list<string> */
+    #[Computed]
+    public function seriesGames(): array
+    {
+        return array_values(array_map(fn (string $slug): string => app(GameRegistry::class)->listedName($slug), array_keys(app(GameRegistry::class)->listed(app(GameRegistry::class)->series()))));
+    }
+
+    /** The chosen game's tile, null while none (or one that does not mine) is chosen. @return array{slug: string, name: string, kind: string, modes: array<string, int>, max: int}|null */
+    #[Computed]
+    public function tile(): ?array
+    {
+        return $this->game === null ? null : collect($this->games)->firstWhere('slug', $this->game);
+    }
+
+    #[Computed]
+    public function chosenMode(): ?string
+    {
+        return $this->tile !== null && $this->mode !== null && isset($this->tile['modes'][$this->mode]) ? $this->mode : null;
+    }
+
+    /** "Blitz", "Rapid", "Daily" / the board game's mode without its clock. */
+    public function modeLabel(string $slug, string $mode): string
+    {
+        return $slug === 'chess' ? ChessModes::short($mode) : Str::ucfirst((string) preg_replace('/\s+\d+\+\d+$/', '', GameNames::mode($slug, $mode)));
+    }
+
+    /** Rule 2 as information: the per-game move minimum in force now, null for a game without moves (Hyperbitcoinization). */
+    #[Computed]
+    public function moves(): ?int
+    {
+        $season = Seasons::live();
+
+        if ($season === null || $this->tile === null || $this->tile['kind'] === 'hyper') {
+            return null;
+        }
+
+        return $season->chainParameters()->inForceAt(CarbonImmutable::now())->movesFor($this->tile['slug']);
     }
 
     /**
-     * @return array{count: int, latest: list<array{name: string, sats: int, at: \Carbon\CarbonImmutable}>}
+     * The viewer's own trust rank against the minimum, and whether ranks are computed at all.
+     *
+     * @return array{rank: int, minimum: int, trusted: bool, available: bool}|null
      */
     #[Computed]
-    public function zaps(): array
+    public function trust(): ?array
     {
-        return app(ChainOverview::class)->reserveZaps();
+        $viewer = auth()->user();
+
+        if (! $viewer instanceof User) {
+            return null;
+        }
+
+        $facts = app(TrustFacts::class);
+        $available = $facts->available();
+        $rank = $available ? (int) ($facts->at([$viewer->pubkey], [$viewer->pubkey, $viewer->pubkey])['trust'][$viewer->pubkey] ?? 0) : 0;
+        $minimum = RatedTrustGate::minimum();
+
+        return ['rank' => $rank, 'minimum' => $minimum, 'trusted' => $available && $rank >= $minimum, 'available' => $available];
     }
 
     /**
-     * The QR code (SVG) of the league's LNURL, the pool key's Lightning
-     * address `pool@<host>` that takes zaps into the reserve; null while
-     * that endpoint takes no payments.
+     * Who the viewer lists, who lists the viewer, and who of them list each other.
+     *
+     * @return array{entries: list<string>, listed_by: list<string>, mutual: list<string>, requests: list<string>}
      */
     #[Computed]
-    public function reserveZapQr(): ?string
+    public function lists(): array
     {
-        return PoolInvoices::receives() ? QrCode::svg('lightning:'.PoolInvoices::lnurl(), label: __('QR code to zap the league reserve')) : null;
+        $viewer = auth()->user();
+
+        if (! $viewer instanceof User) {
+            return ['entries' => [], 'listed_by' => [], 'mutual' => [], 'requests' => []];
+        }
+
+        $opponents = app(Opponents::class);
+        $entries = $opponents->entries($viewer);
+        $listedBy = $opponents->listedBy($viewer);
+
+        return [
+            'entries' => $entries,
+            'listed_by' => $listedBy,
+            'mutual' => array_values(array_intersect($entries, $listedBy)),
+            'requests' => array_values(array_diff($listedBy, $entries)),
+        ];
+    }
+
+    /**
+     * The opponents the wizard checks: mutual, then asked you, then waiting for them, then played before;
+     * at most CANDIDATES (see the class comment).
+     *
+     * @return list<User>
+     */
+    #[Computed]
+    public function candidates(): array
+    {
+        $viewer = auth()->user();
+
+        if (! $viewer instanceof User) {
+            return [];
+        }
+
+        $lists = $this->lists;
+        $recent = collect();
+
+        foreach (['chess_games', (new BoardGame)->getTable()] as $table) {
+            $rows = DB::table($table)->where(fn ($query) => $query->where('white_id', $viewer->id)->orWhere('black_id', $viewer->id))
+                ->latest('id')->limit(self::RECENT)->get(['white_id', 'black_id']);
+            $recent = $recent->merge($rows->map(fn (object $row): int => (int) ($row->white_id === $viewer->id ? $row->black_id : $row->white_id)));
+        }
+
+        $recent = $recent->filter(fn (int $id): bool => $id > 0 && $id !== $viewer->id)->unique()->values()->all();
+        $pubkeys = array_values(array_unique([...$lists['entries'], ...$lists['listed_by']]));
+        $users = User::query()->whereNotNull('pubkey')->where('id', '!=', $viewer->id)
+            ->where(fn ($query) => $query->whereIn('pubkey', $pubkeys === [] ? [''] : $pubkeys)->orWhereIn('id', $recent === [] ? [0] : $recent))->get();
+        $rank = function (User $user) use ($lists, $recent): int {
+            $listed = in_array($user->pubkey, $lists['entries'], true);
+            $listsYou = in_array($user->pubkey, $lists['listed_by'], true);
+            $played = array_search($user->id, $recent, true);
+
+            return match (true) {
+                $listed && $listsYou => 0,
+                $listsYou => 1000,
+                $listed => 2000,
+                default => 3000 + ($played === false ? 999 : (int) $played),
+            };
+        };
+
+        return $users->sortBy([fn (User $a, User $b): int => $rank($a) <=> $rank($b), fn (User $a, User $b): int => $a->id <=> $b->id])
+            ->take(self::CANDIDATES)->values()->all();
+    }
+
+    /**
+     * The verdict of every candidate for the chosen game and mode (RatedPairCheck::checkMany, one read),
+     * empty before both are chosen and for Hyperbitcoinization (no pre-start check, plan scope "Out").
+     *
+     * @return array<int, RatedPairVerdict>
+     */
+    #[Computed]
+    public function verdicts(): array
+    {
+        $viewer = auth()->user();
+
+        if (! $viewer instanceof User || $this->tile === null || $this->chosenMode === null || $this->tile['kind'] === 'hyper' || ! ($this->trust['trusted'] ?? false)) {
+            return [];
+        }
+
+        return app(RatedPairCheck::class)->checkMany($viewer, $this->candidates, $this->tile['slug'], $this->chosenMode);
+    }
+
+    /**
+     * The opponent of the start card: the one picked when that one mines, else the first that does.
+     */
+    #[Computed]
+    public function selected(): ?RatedPairVerdict
+    {
+        $mining = array_values(array_filter($this->verdicts, fn (RatedPairVerdict $verdict): bool => $verdict->mines()));
+        $picked = $this->opponent === null ? null : collect($mining)->first(fn (RatedPairVerdict $verdict): bool => $verdict->opponent->npub === $this->opponent);
+
+        return $picked ?? ($mining[0] ?? null);
+    }
+
+    /**
+     * P4b hook: the rated chess challenge to the selected opponent (`route('chess.challenge', …)` with rated).
+     * Null until P4b builds that challenge; the start card then leads to the rated queue.
+     */
+    #[Computed]
+    public function chessChallengeUrl(): ?string
+    {
+        return null;
+    }
+
+    /** Where the start of a rated match against this opponent leads, per game. */
+    public function startUrl(?User $opponent): string
+    {
+        $tile = $this->tile;
+
+        return match ($tile['kind'] ?? null) {
+            'chess' => $this->chessChallengeUrl ?? route('chess.lobby'),
+            'board' => $this->chosenMode === BoardGame::CORRESPONDENCE && $opponent !== null
+                ? route('board.correspondence', [$tile['slug'], 'to' => $opponent->npub])
+                : route('board.lobby', $tile['slug']),
+            'hyper' => route('hyper.index'),
+            default => route('mining'),
+        };
+    }
+
+    /** Whether the start leads to a challenge of that opponent (true) or a queue that pairs mutual players (false). */
+    public function startsChallenge(): bool
+    {
+        return match ($this->tile['kind'] ?? null) {
+            'chess' => $this->chessChallengeUrl !== null,
+            'board' => $this->chosenMode === BoardGame::CORRESPONDENCE,
+            default => false,
+        };
+    }
+
+    /** The height the next mined block gets. */
+    #[Computed]
+    public function nextBlock(): int
+    {
+        $season = Seasons::live();
+
+        return $season === null ? 1 : (int) $season->attestations()->max('height') + 1;
+    }
+
+    /** The group of a verdict (GROUPS). */
+    public function groupOf(RatedPairVerdict $verdict): string
+    {
+        return match (true) {
+            $verdict->status === RatedPairVerdict::FITS => 'fits',
+            $verdict->status === RatedPairVerdict::FITS_ONCE => 'once',
+            $verdict->reason === 'not-connected' => 'list',
+            $verdict->reason === 'not-trusted' => 'trust',
+            $verdict->reason === 'same-subtree' => 'circle',
+            $verdict->reason === 'pairing-daily-limit' => 'today',
+            $verdict->reason === 'player-daily-limit' => 'day',
+            $verdict->reason === 'pairing-season-limit' => 'season',
+            $verdict->reason === 'same-clan' => 'clan',
+            default => 'game',
+        };
+    }
+
+    /**
+     * The seven check cubes of a verdict (Vertrauen, Liste, Clan, Kreis, Heute, Season, Dein Tag): rule 1
+     * split into its trust and its list half, `once` for a circle pair with its block still free.
+     *
+     * @return array<string, 'ok'|'bad'|'once'|'info'>
+     */
+    public function cubes(RatedPairVerdict $verdict): array
+    {
+        $status = fn (ConsensusRule $rule): string => $verdict->check($rule)['status'] ?? 'info';
+        $trust = $verdict->check(ConsensusRule::TrustedAndConnected)['facts'] ?? [];
+
+        if ($trust === []) {
+            return array_fill_keys(['trust', 'list', 'clan', 'circle', 'today', 'season', 'day'], 'info');
+        }
+
+        $trusted = $trust['available'] && ! $trust['viewer_barred'] && ! $trust['opponent_barred']
+            && $trust['viewer_rank'] >= $trust['minimum'] && $trust['opponent_rank'] >= $trust['minimum'];
+        $circle = $verdict->check(ConsensusRule::SameSubtree);
+
+        return [
+            'trust' => $trusted ? 'ok' : 'bad',
+            'list' => $trust['relation'] === 'mutual' ? 'ok' : 'bad',
+            'clan' => $status(ConsensusRule::SameClan),
+            'circle' => $circle['status'] === 'bad' ? 'bad' : (($circle['facts']['left'] ?? null) === 1 ? 'once' : 'ok'),
+            'today' => $status(ConsensusRule::PairingPerDay),
+            'season' => $status(ConsensusRule::PairingPerSeason),
+            'day' => $status(ConsensusRule::DailyLimit),
+        ];
+    }
+
+    /**
+     * What an opponent card says (Blocking catalogue of the plan): the label, the concrete fact, and the
+     * one way out (`action`): start, opponent-button (add / accept), nudge, trust, circle, countdown, games
+     * or none.
+     *
+     * @return array{label: string, fact: string, action: string, next_day: CarbonImmutable|null}
+     */
+    public function card(RatedPairVerdict $verdict): array
+    {
+        $viewer = auth()->user();
+        $name = $verdict->opponent->displayName();
+        $rule1 = $verdict->check(ConsensusRule::TrustedAndConnected)['facts'] ?? [];
+        $relation = $rule1['relation'] ?? 'none';
+        // Privacy: numbers and circles of another player only between players who list each other or who asked you.
+        $related = in_array($relation, ['mutual', 'lists-you'], true);
+        $circle = $verdict->check(ConsensusRule::SameSubtree)['facts'] ?? [];
+        $anchor = $related && ($circle['anchor'] ?? null) !== null ? ($this->anchorNames[$circle['anchor']] ?? null) : null;
+        $card = fn (string $label, string $fact, string $action, ?CarbonImmutable $next = null): array => ['label' => $label, 'fact' => $fact, 'action' => $action, 'next_day' => $next];
+
+        return match ($this->groupOf($verdict)) {
+            'fits' => $card(__('Fits'), __('You list each other, other clans, other circles'), 'start'),
+            'once' => $card($anchor === null ? __('Same circle, 1 block this season') : __('Same circle via :anchor, 1 block this season', ['anchor' => $anchor]),
+                __('After this block the pair mines nothing more this season'), 'start'),
+            'list' => match ($relation) {
+                'listed' => $card(__('Waiting for :name', ['name' => $name]), __('You list :name, :name does not list you yet', ['name' => $name]), 'nudge'),
+                'lists-you' => $card(__(':name asked you', ['name' => $name]), __(':name lists you, you do not list :name yet', ['name' => $name]), 'opponent-button'),
+                default => $card(__('Not on each other\'s lists'), __('Neither of you lists the other'), 'opponent-button'),
+            },
+            'trust' => match (true) {
+                ($verdict->check(ConsensusRule::TrustedAndConnected)['subject'] ?? null) === $viewer?->pubkey
+                    => $card(__('You are not Trusted yet'), __('You: rank :rank, Trusted from :minimum', ['rank' => $rule1['viewer_rank'], 'minimum' => $rule1['minimum']]), 'trust'),
+                (bool) ($rule1['opponent_barred'] ?? false) => $card(__(':name cannot play rated at the moment.', ['name' => $name]), __('Trusted from rank :minimum', ['minimum' => $rule1['minimum']]), 'none'),
+                $related => $card(__(':name is not Trusted yet', ['name' => $name]), __('Rank :rank of :minimum', ['rank' => $rule1['opponent_rank'], 'minimum' => $rule1['minimum']]), 'trust'),
+                default => $card(__(':name is not Trusted yet', ['name' => $name]), __('Trusted from rank :minimum', ['minimum' => $rule1['minimum'] ?? RatedTrustGate::minimum()]), 'trust'),
+            },
+            'circle' => $card(__('Circle block used this season'), $anchor === null
+                ? trans_choice(':count of :limit circle block mined|:count of :limit circle blocks mined', (int) ($circle['blocks'] ?? 0), ['limit' => $circle['limit'] ?? 0])
+                : trans_choice(':count of :limit circle block mined, via :anchor|:count of :limit circle blocks mined, via :anchor', (int) ($circle['blocks'] ?? 0), ['limit' => $circle['limit'] ?? 0, 'anchor' => $anchor]), 'circle'),
+            'today' => (function () use ($verdict, $card): array {
+                $facts = $verdict->check(ConsensusRule::PairingPerDay)['facts'];
+
+                return $card(__('Mined today already'), __(':count of :limit blocks today for this pair, free from 00:00 UTC', ['count' => $facts['blocks'], 'limit' => $facts['limit']]), 'countdown', $facts['next_day']);
+            })(),
+            'day' => (function () use ($verdict, $card): array {
+                $facts = $verdict->check(ConsensusRule::DailyLimit)['facts'];
+
+                return $card(trans_choice('You mined :count block today|You mined :count blocks today', (int) $facts['viewer_blocks']), __(':count of :limit blocks today', ['count' => $facts['viewer_blocks'], 'limit' => $facts['limit']]), 'countdown', $facts['next_day']);
+            })(),
+            'season' => (function () use ($verdict, $card): array {
+                $facts = $verdict->check(ConsensusRule::PairingPerSeason)['facts'];
+
+                return $card(__(':count of :limit blocks this season', ['count' => $facts['blocks'], 'limit' => $facts['limit']]), __('This pair has mined its blocks for the season'), 'none');
+            })(),
+            'clan' => $card(__('Same clan'), __('You are both in :clan, counted at the start', ['clan' => $this->clanNames[$verdict->check(ConsensusRule::SameClan)['facts']['opponent_clan'] ?? ''] ?? __('one clan')]), 'clan'),
+            default => $card(__('This game mines nothing (yet)'), \App\Support\SeasonChain\ChainOverview::reasonLabel((string) $verdict->reason), 'games'),
+        };
+    }
+
+    /** The names of the trust circles' anchors the verdicts name, one read. @return array<string, string> */
+    #[Computed]
+    public function anchorNames(): array
+    {
+        $anchors = collect($this->verdicts)->map(fn (RatedPairVerdict $verdict): ?string => $verdict->check(ConsensusRule::SameSubtree)['facts']['anchor'] ?? null)->filter()->unique()->values()->all();
+
+        return $anchors === [] ? [] : User::query()->whereIn('pubkey', $anchors)->get()->mapWithKeys(fn (User $user): array => [$user->pubkey => $user->displayName()])->all();
+    }
+
+    /** The clans of same-clan verdicts by address (Clan::address()), one read. @return array<string, string> */
+    #[Computed]
+    public function clanNames(): array
+    {
+        $addresses = collect($this->verdicts)->filter(fn (RatedPairVerdict $verdict): bool => $verdict->reason === 'same-clan')
+            ->map(fn (RatedPairVerdict $verdict): ?string => $verdict->check(ConsensusRule::SameClan)['facts']['opponent_clan'] ?? null)->filter()->unique()->values()->all();
+
+        if ($addresses === []) {
+            return [];
+        }
+
+        $slugs = array_map(fn (string $address): string => (string) Str::afterLast($address, ':'), $addresses);
+
+        return Clan::query()->whereIn('slug', $slugs)->get()->mapWithKeys(fn (Clan $clan): array => [$clan->address() => $clan->name])->only($addresses)->all();
     }
 }; ?>
 
 @php
     $viewer = auth()->user();
-    $zone = PreSeason::timezoneFor($viewer instanceof User ? $viewer : null);
-    $chain = $this->chain;
-    $state = Seasons::state();
-    $live = $state === 'live';
-    $ended = $state === 'between';
-    $hasChain = $chain['season'] !== null;
-    $sats = fn (int $value): string => PreSeason::formatSats($value);
-    $date = fn ($at, string $format = 'D j M, H:i'): string => $at->copy()->setTimezone($zone)->locale(app()->getLocale())->translatedFormat($format);
-    $inForce = $chain['in_force'];
-    $games = array_keys($inForce->shares + $inForce->daily);
-    $zaps = $this->zaps;
-    $settlement = $this->settlement;
-    $unmined = $hasChain ? max(0, $chain['supply'] - ($live ? $chain['estimate']['end_mined'] : $chain['mined'])) : null;
-    // Live: the top 5 miners and how many more mined (fix round 2026-11-21: ten rows ran 507 px at 390).
-    $shownMiners = $hasChain ? ($live ? array_slice($chain['miners'], 0, 5) : $chain['miners']) : [];
-    $moreMiners = $live && $hasChain ? max(0, (int) $chain['miner_count'] - count($shownMiners)) : 0;
-    // The rest folds below the shown rows (gate 2026-11-21): the phone shows the top 3, so it counts from 3.
-    $listedMiners = $hasChain ? $chain['miners'] : [];
-    $phoneMore = $live && $hasChain ? max(0, (int) $chain['miner_count'] - min(3, count($listedMiners))) : 0;
-    $beyondList = $live && $hasChain ? max(0, (int) $chain['miner_count'] - count($listedMiners)) : 0;
-    $block0At = $live || $ended ? null : PreSeason::block0At();
-    // Live: the state, not the season's name ("Pre-Season" read as "not started yet" after Block 0, plan P2).
-    $stateTag = match (true) {
-        $live => __('Live since :date', ['date' => $date($chain['season']->genesis_at, 'j M')]),
-        $ended => __('Between seasons'),
-        default => __('Pre-Season'),
-    };
-    // The era table's short heads (Season.dc.html: "RL 1v1", "Schach Blitz"): the registry's short name and the mode.
-    $registry = app(\App\Games\GameRegistry::class);
-    $shortKey = function (string $key) use ($registry): string {
-        [$game, $mode] = array_pad(explode('/', $key, 2), 2, null);
-        $found = $registry->find($game);
-        if ($found === null || $mode === null || $game === 'chess') {
-            return ChainOverview::keyLabel($key);
-        }
-
-        return __($found->assets()->shortLabel).' '.($registry->isBoard($game) ? GameNames::mode($game, $mode) : $mode);
-    };
-    $payKey = collect(array_keys($chain['rewards_now']))->first(fn (string $key): bool => ChainOverview::mines($key));
-    $firstPay = $payKey === null ? 0 : (int) ($chain['schedule'][0]['rewards'][$payKey] ?? 0);
-    // Block 0 signs the shares; before it they are the draft's and can still change.
-    $shareTerm = $live || $ended ? __('Share of the supply, fixed at Block 0') : __('Share of the supply');
-    // The share key of every game and mode: a game stands in the era of its own key (`season-chain-v2`).
-    $shareOf = [];
-    foreach (array_keys($chain['rewards_now']) as $weightKey) {
-        $shareOf[$weightKey] = $inForce->shareKey(explode('/', (string) $weightKey, 2)[0]);
+    $live = Seasons::live() !== null;
+    $trust = $this->trust;
+    $lists = $this->lists;
+    $tile = $this->tile;
+    $mode = $this->chosenMode;
+    $hyper = ($tile['kind'] ?? null) === 'hyper';
+    $verdicts = $this->verdicts;
+    $sats = fn (int $value): string => \App\Support\PreSeason::formatSats($value);
+    $groups = array_fill_keys($this::GROUPS, []);
+    foreach ($verdicts as $verdict) {
+        $groups[$this->groupOf($verdict)][] = $verdict;
     }
+    $groups = array_filter($groups);
+    $counts = ['fits' => count($groups['fits'] ?? []), 'once' => count($groups['once'] ?? []), 'blocked' => count(array_filter($verdicts, fn ($verdict): bool => ! $verdict->mines()))];
+    $selected = $this->selected;
+    $groupMeta = [
+        'fits' => ['check', __('Fit')], 'once' => ['link', __('Fit once')], 'list' => ['user', __('Not on each other\'s lists')], 'trust' => ['shield-check', __('Not Trusted yet')],
+        'circle' => ['link', __('Circle block used')], 'today' => ['clock', __('Mined today already')], 'day' => ['list', __('Your daily limit')], 'season' => ['calendar', __('Season limit of the pair')],
+        'clan' => ['flag', __('Same clan')], 'game' => ['lock', __('This game mines nothing (yet)')],
+    ];
+    $cubeMeta = ['trust' => ['shield-check', __('Trust')], 'list' => ['user', __('List')], 'clan' => ['flag', __('Clan')], 'circle' => ['link', __('Circle')], 'today' => ['clock', __('Today')], 'season' => ['calendar', __('Season')], 'day' => ['list', __('Your day')]];
+    $cubeClass = fn (string $state): string => match ($state) { 'ok' => 'border-win-ring text-win', 'bad' => 'border-live-ring bg-live-tint text-loss', 'once' => 'border-btc text-btc', default => 'border-line text-ink-3' };
+    $stateWord = fn (string $state): string => match ($state) { 'ok' => __('ok'), 'bad' => __('blocked'), 'once' => __('once'), default => __('not checked') };
+    $steps = [
+        ['game', __('Game'), $tile['name'] ?? null],
+        ['mode', __('Mode'), $tile !== null && $mode !== null ? $this->modeLabel($tile['slug'], $mode) : null],
+        ['opponent', __('Opponent'), $hyper && $mode !== null ? __('At the table') : $selected?->opponent->displayName()],
+        ['start', __('Start'), $mode !== null && ($hyper || $selected !== null) ? __('Block :height', ['height' => $this->nextBlock]) : null],
+    ];
+    $nowStep = collect($steps)->search(fn (array $step): bool => $step[2] === null);
+    $invite = route('invites.create');
 @endphp
 
 {{--
-    The Season (Season.dc.html, SeasonPhone.dc.html; template T14; rules R1, R2, R7, R14): the name with its state, "gerade
-    eben", before Block 0 the countdown hero with the genesis block, the chain stats, what a win pays per era, then the
-    ladders, the latest blocks and the advanced statistics on the left, the strongest players, the league reserve and
-    the payouts on the right, the Nostr line last. Between seasons the review and the payouts follow.
+    The wizard (MiningWizard.dc.html): the title, the trust path strip, then on the left the stepper, game tiles, modes and
+    opponents, on the right the start card (R1: 8 + 4 columns). A legacy chain link (/mining#block-N, #season-payouts)
+    never reaches the server with its hash: the root moves it to /mining/chain on load.
 --}}
-<div @class(['flex grow flex-col px-4 pt-4 pb-10 lg:gap-6 lg:px-12 lg:pt-8', 'gap-3' => $live, 'gap-4' => ! $live]) data-test="mining" data-state="{{ $state }}">
-    <div class="flex flex-wrap items-center gap-4">
-        <h1 class="rv-h1 max-lg:text-[24px]">{{ __('Season') }}</h1>
-        <span @class(['rv-tag', 'is-ok' => $live]) data-test="season-state">{{ $stateTag }}</span>
+<div class="flex grow flex-col gap-4 px-4 pt-4 pb-10 lg:gap-6 lg:px-12 lg:pt-8" data-test="mining-wizard" data-state="{{ match (true) { ! $live => 'rest', ! $viewer instanceof User => 'guest', ! ($trust['trusted'] ?? false) => 'not-trusted', default => 'ready' } }}"
+     x-data x-init="if (/^#(block-\d+|season-payouts)$/.test(location.hash)) { location.replace(@js(route('mining.chain')) + location.hash) }">
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <h1 class="rv-h1 max-lg:text-[24px]">{{ $this->heading() }}</h1>
+        @if ($live)
+            <span class="rv-tag is-ok" data-test="season-state">{{ __('Live since :date', ['date' => Seasons::live()->genesis_at->locale(app()->getLocale())->translatedFormat('j M')]) }}</span>
+        @endif
+        <a href="{{ route('mining.chain') }}" class="rv-lk ml-auto inline-flex min-h-11 items-center text-[13px]" data-test="wizard-chain-link">{{ __('The chain') }}</a>
     </div>
 
-    <x-ui.live-bar :ticks="(new HomeBoard($viewer instanceof User ? $viewer : null))->ticker()" />
-
-    @if ($live)
-        @php
-            $standing = $this->standing;
-            $tip = (int) $chain['blocks'];
-        @endphp
-        {{-- The live hero (canvas SeasonLive, plan "mining-page-clarity" P2, rules R3, R14, R15): what to do to mine, the one
-             primary action, the way to how it works, and the viewer's own standing (NEU (Scope), approved 2026-11-20). --}}
-        <section aria-labelledby="mine-h" class="sn-hero" data-test="mining-hero">
-            <div class="flex min-w-0 flex-col gap-2 lg:gap-4">
-                <h2 id="mine-h" class="m-0 max-w-[26ch] font-display text-[22px] leading-[1.15] font-bold lg:text-[36px]">{{ __('Win a rated game, mine the next block') }}</h2>
-                <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-                    @if ($viewer instanceof User)
-                        {{-- Plan "Season vs. Casual", P4: the open-ladder game this player played most (league-wide over 14 days without one), by name. --}}
-                        {{-- Design-lead review, finding 4: a player who cannot play rated yet gets the first open step of the path as the
-                             primary action (its fix), and the game as the secondary one, casual. --}}
-                        @php
-                            $toMine = $this->toMine;
-                            $minePath = app(SeasonPath::class)->for($viewer);
-                            $firstStep = $minePath['state'] === 'steps' ? collect($minePath['steps'])->first(fn (array $step): bool => ! $step['done'] && $step['href'] !== null) : null;
-                        @endphp
-                        @if ($toMine !== null && $firstStep !== null)
-                            <a href="{{ $firstStep['href'] }}" class="rv-b h-[52px] px-6" data-test="mining-primary" data-variant="step" data-step="{{ $firstStep['key'] }}">{{ $firstStep['key'] === 'trust' ? __('Raise your trust rank').' · '.$minePath['rank'].'/'.$minePath['minimum'] : $firstStep['cta'] }}</a>
-                            <a href="{{ $toMine['href'] }}" class="rv-b2 h-[52px] px-6" data-test="mining-secondary" data-game="{{ $toMine['slug'] }}">{{ __('Play :game casual', ['game' => $toMine['name']]) }}</a>
-                        @elseif ($toMine !== null)
-                            <a href="{{ $toMine['href'] }}" class="rv-b h-[52px] px-6" data-test="mining-primary" data-variant="rated" data-game="{{ $toMine['slug'] }}">{{ $toMine['rated'] ? __('Play rated :game', ['game' => $toMine['name']]) : __('Play :game casual', ['game' => $toMine['name']]) }}</a>
-                        @else
-                            <a href="{{ route('chess.lobby') }}" class="rv-b h-[52px] px-6" data-test="mining-primary" data-variant="rated">{{ RatedChess::offered() ? __('Play rated chess') : __('Play a casual game') }}</a>
-                        @endif
-                    @else
-                        <a href="{{ route('login') }}" class="rv-b h-[52px] px-6" data-test="mining-primary" data-variant="login">{{ __('Log in to mine') }}</a>
-                    @endif
-                    <a href="#season-reference" class="rv-lk inline-flex min-h-11 items-center text-[13px]" data-test="mining-how"
-                       x-data x-on:click="const d = document.getElementById('season-reference'); (d?.tagName === 'DETAILS' ? d : d?.querySelector('details'))?.setAttribute('open', '')">{{ __('How mining works') }}</a>
-                </div>
-                @if ($viewer instanceof User)
-                    <x-season.path compact :path="$minePath ?? null" :except="$firstStep['key'] ?? null" />
-                @endif
-                @if ($standing !== null)
-                    <ul class="m-0 flex list-none flex-wrap gap-2 p-0" aria-label="{{ __('Your standing for rated play') }}" data-test="mining-standing">
-                        @foreach ($standing as $chip)
-                            @php
-                                $chipClass = ['inline-flex items-center gap-2 rounded-[4px] border px-3 text-[13px] whitespace-nowrap', 'min-h-11' => $chip['href'] !== null, 'min-h-8' => $chip['href'] === null,
-                                    'border-win-ring bg-win-tint' => $chip['state'] === 'ok', 'border-live-ring bg-live-tint' => $chip['state'] === 'bad', 'border-line bg-ground text-ink-2' => $chip['state'] === 'wait'];
-                            @endphp
-                            <li class="flex min-w-0" data-test="standing-{{ $chip['key'] }}" data-state="{{ $chip['state'] }}">
-                                @if ($chip['href'] !== null)
-                                    <a href="{{ $chip['href'] }}" @class($chipClass) @if ($chip['title']) title="{{ $chip['title'] }}" @endif>
-                                        <x-icon name="alert" :size="14" class="shrink-0 text-loss" /><span>{{ $chip['label'] }}</span> <span class="text-loss underline underline-offset-2 max-sm:sr-only">{{ $chip['cta'] }}</span><x-icon name="next" :size="14" class="shrink-0 text-loss sm:hidden" />
-                                    </a>
-                                @else
-                                    <span @class($chipClass) @if ($chip['title']) title="{{ $chip['title'] }}" @endif>
-                                        <x-icon :name="match ($chip['state']) { 'ok' => 'check', 'bad' => 'alert', default => 'clock' }" :size="14" :class="match ($chip['state']) { 'ok' => 'shrink-0 text-win', 'bad' => 'shrink-0 text-loss', default => 'shrink-0' }" /><span>{{ $chip['label'] }}</span>
-                                    </span>
-                                @endif
-                            </li>
-                        @endforeach
-                    </ul>
-                @elseif (! $viewer instanceof User)
-                    <p class="m-0 max-w-[60ch] text-xs text-ink-2" data-test="mining-guest-note">{{ __('Rated play needs trust rank :minimum and an opponent who adds you back.', ['minimum' => RatedTrustGate::minimum()]) }}</p>
-                @endif
-            </div>
-            {{-- The tip of the chain and the blocks still to come: the next one waits for a fair rated win. --}}
-            <div class="flex items-center max-lg:hidden" role="img" aria-label="{{ __('Chain: block :tip is the newest, block :next waits for the next fair rated win', ['tip' => $tip, 'next' => $tip + 1]) }}">
-                <span class="sn-genesis"><span class="rv-cube-tp"></span><span class="rv-cube-sd"></span>
-                    <span class="sn-genesis-fr" data-test="tip-cube"><b class="text-xs">{{ $tip === 0 ? __('Genesis') : __('Newest') }}</b><span class="font-display text-[18px] leading-[1.2] font-bold whitespace-nowrap">{{ __('Block :height', ['height' => $tip]) }}</span><span class="text-xs leading-[1.2]">{{ $date($chain['last_block_at'] ?? $chain['season']->genesis_at, 'j M, H:i') }}</span></span>
-                </span>
-                @foreach ([66, 60, 54] as $index => $size)
-                    <span class="sn-link" aria-hidden="true"></span>
-                    <span class="sn-ghost" style="width: {{ $size }}px; height: {{ $size }}px; opacity: {{ 0.85 - $index * 0.15 }}" aria-hidden="true">{{ $tip + $index + 1 }}</span>
-                @endforeach
-            </div>
+    @if (! $live)
+        <section class="rv-card flex max-w-[680px] flex-col gap-3 p-4 lg:p-6" data-test="wizard-empty" data-empty="rest">
+            <h2 class="rv-h2">{{ __('The chain rests') }}</h2>
+            <p class="m-0 max-w-[68ch] text-[13px] text-ink-2">{{ Seasons::restMessage($viewer instanceof User ? $viewer : null) }}</p>
+            <a href="{{ route('mining.chain') }}" class="rv-b2 self-start">{{ __('See the chain') }}</a>
+        </section>
+    @elseif (! $viewer instanceof User)
+        <section class="rv-card flex max-w-[680px] flex-col gap-3 p-4 lg:p-6" data-test="wizard-empty" data-empty="guest">
+            <span class="flex gap-1.5" aria-hidden="true">@foreach ($cubeMeta as $meta)<span class="size-6 rounded-[2px] border border-line"></span>@endforeach</span>
+            <h2 class="rv-h2">{{ __('Log in to see your opponents') }}</h2>
+            <p class="m-0 max-w-[60ch] text-[13px] text-ink-2">{{ __('The wizard checks every opponent against the Season rules.') }}</p>
+            <a href="{{ route('login') }}" class="rv-b self-start" data-test="wizard-login">{{ __('Log in') }}</a>
         </section>
     @else
-        <section aria-labelledby="b0-h" class="sn-hero" data-test="mining-rest">
-            <div class="flex min-w-0 flex-col gap-3">
-                <span class="rv-tag is-btc self-start">{{ $ended ? __('Between seasons') : __('Pre-Season · countdown to Block 0') }}</span>
-                <h2 id="b0-h" class="m-0 font-display text-[24px] leading-[1.1] font-bold lg:text-[36px]">{{ $ended ? __('The chain rests between seasons') : __('The chain starts at Block 0') }}</h2>
-                <p class="m-0 max-w-[60ch] text-[14px] text-ink-2">{{ Seasons::restMessage($viewer instanceof User ? $viewer : null) }}</p>
-                @unless ($ended)
-                    <x-ui.countdown :at="$block0At" units="dhms" :label="__('Block 0 in')" class="sn-cd" />
-                @endunless
-                <div class="flex flex-wrap gap-3">
-                    <a href="{{ route('chess.lobby') }}" class="rv-b h-[52px] px-6">{{ __('Play a casual game') }}</a>
-                    @unless ($ended)
-                        @guest
-                            <a href="{{ route('login') }}" class="rv-b2 h-[52px]" data-test="notify-block0"><x-icon name="bell" :size="14" />{{ __('Notify me at Block 0') }}</a>
-                        @else
-                            @if ($viewer->notify_block0_at === null)
-                                <form method="POST" action="{{ route('notify.block0') }}">
-                                    @csrf
-                                    <button type="submit" class="rv-b2 h-[52px]" data-test="notify-block0"><x-icon name="bell" :size="14" />{{ __('Notify me at Block 0') }}</button>
-                                </form>
-                            @else
-                                <p role="status" class="m-0 flex h-[52px] items-center gap-2 text-[13px] text-btc-hi" data-test="notify-set"><x-icon name="check" :size="14" />{{ __("We'll tell you at Block 0") }}</p>
-                            @endif
-                        @endguest
-                    @endunless
+        {{-- The path strip: own trust rank, the mutual list, open requests, how trust rises. --}}
+        <section aria-label="{{ __('Your path to :season', ['season' => BadgeCopy::season(Seasons::live()->slug)]) }}" class="rv-card grid grid-cols-1 divide-y divide-hairline sm:grid-cols-2 sm:divide-y-0 xl:grid-cols-4 xl:divide-x" data-test="wizard-path">
+            <div class="flex items-start gap-3 p-3 lg:p-4" data-test="wizard-path-trust">
+                <x-icon name="shield-check" :size="18" @class(['mt-0.5 shrink-0', 'text-win' => $trust['trusted'], 'text-loss' => ! $trust['trusted']]) />
+                <div class="flex min-w-0 flex-col gap-0.5">
+                    <span class="rv-m">{{ __('Your trust') }}</span>
+                    @if ($trust['available'])
+                        <b class="text-[15px] whitespace-nowrap">{{ __('Rank :rank · Trusted from :minimum', ['rank' => $trust['rank'], 'minimum' => $trust['minimum']]) }}</b>
+                        <span @class(['rv-tag self-start', 'is-ok' => $trust['trusted'], 'is-bad' => ! $trust['trusted']])>{{ $trust['trusted'] ? __('Trusted') : __('not Trusted yet') }}</span>
+                    @else
+                        <b class="text-[13px]">{{ RatedTrustGate::message(RatedTrustGate::NOT_COMPUTED) }}</b>
+                    @endif
                 </div>
-                <p class="m-0 text-xs text-ink-3">{{ $ended ? __('The numbers below are the season that ended :when, as it closed.', ['when' => $date($chain['season']->ends_at, 'D j M')]) : __('The numbers below are the Pre-Season draft. The board can still change them before it releases Block 0.') }}</p>
             </div>
-            {{-- Block 0 waits for the board; blocks 1 to 4 follow it (dashed, not mined yet). --}}
-            <div class="flex items-center max-lg:hidden" aria-label="{{ __('Chain: Block 0 waits, then block 1 to 4') }}" role="img">
-                <span class="sn-genesis"><span class="rv-cube-tp"></span><span class="rv-cube-sd"></span>
-                    <span class="sn-genesis-fr" data-test="genesis-cube"><b class="text-xs">{{ __('Genesis') }}</b><span class="font-display text-[18px] leading-[1.2] font-bold whitespace-nowrap">{{ __('Block 0') }}</span><span class="text-xs leading-[1.2]">{{ $ended ? __('season ended') : __('waits for the board') }}</span></span>
-                </span>
-                @foreach ([66, 60, 54, 48] as $index => $size)
-                    <span class="sn-link" aria-hidden="true"></span>
-                    <span class="sn-ghost" style="width: {{ $size }}px; height: {{ $size }}px; opacity: {{ 0.85 - $index * 0.15 }}" aria-hidden="true">{{ $index + 1 }}</span>
-                @endforeach
+            <div class="flex items-start gap-3 p-3 lg:p-4" data-test="wizard-path-list">
+                <x-icon name="user" :size="18" class="mt-0.5 shrink-0 text-ink-2" />
+                <div class="flex min-w-0 flex-col gap-0.5">
+                    <span class="rv-m">{{ __('Your opponent list') }}</span>
+                    <b class="text-[15px] whitespace-nowrap">{{ trans_choice(':count mutual|:count mutual', count($lists['mutual'])) }} <span class="text-xs font-normal text-ink-2">{{ __('of :count', ['count' => count($lists['entries'])]) }}</span></b>
+                    <a href="{{ route('settings.opponents') }}" class="rv-lk self-start text-[13px]">{{ __('Manage the list') }}</a>
+                </div>
+            </div>
+            <div class="flex items-start gap-3 p-3 lg:p-4" data-test="wizard-path-requests">
+                <x-icon name="bell" :size="18" class="mt-0.5 shrink-0 text-ink-2" />
+                <div class="flex min-w-0 flex-col gap-0.5">
+                    <span class="rv-m">{{ __('Opponent requests') }}</span>
+                    <b class="text-[15px] whitespace-nowrap">{{ trans_choice(':count open|:count open', count($lists['requests'])) }}</b>
+                    @if ($lists['requests'] !== [])
+                        <a href="{{ route('settings.opponents') }}#requests" class="rv-lk self-start text-[13px]">{{ __('See the requests') }}</a>
+                    @endif
+                </div>
+            </div>
+            <div class="flex items-start gap-3 p-3 lg:p-4" data-test="wizard-path-how">
+                <x-icon name="shield-check" :size="18" class="mt-0.5 shrink-0 text-btc" />
+                <div class="flex min-w-0 flex-col gap-0.5">
+                    <span class="rv-m">{{ __('How trust rises') }}</span>
+                    <span class="text-[13px] leading-snug text-ink-2">{{ __('A member lists you as an opponent. Games do not count.') }}</span>
+                    <a href="{{ route('settings.opponents') }}#trust" class="rv-lk self-start text-[13px]" data-test="wizard-how-trust">{{ __('How it rises') }}</a>
+                </div>
             </div>
         </section>
-    @endif
 
-    {{-- P46: at season end, the player's own Season Wrapped card with its post (preview first, then the signer) --}}
-    @if ($ended && $hasChain && $viewer instanceof User && ShareMoments::hasWrapped($chain['season'], $viewer))
-        @php
-            $wrapped = ShareCard::wrapped($chain['season'], $viewer);
-        @endphp
-        <section aria-labelledby="wrapped-h" class="rv-card flex flex-col gap-4 p-4 shadow-[inset_0_0_0_1px_#F7931A] sm:flex-row sm:items-start lg:p-6" data-test="season-wrapped">
-            <img src="{{ $wrapped->path('wide') }}" alt="{{ __('Your :season on one card', ['season' => BadgeCopy::season($chain['season']->slug)]) }}" width="1200" height="630" loading="lazy"
-                 class="aspect-[1200/630] h-auto w-full shrink-0 rounded-[4px] sm:w-[280px]">
-            <div class="flex min-w-0 flex-col gap-2">
-                <h2 id="wrapped-h" class="rv-h2">{{ __('Your :season, wrapped', ['season' => BadgeCopy::season($chain['season']->slug)]) }}</h2>
-                <p class="m-0 max-w-[60ch] text-[13px] leading-normal text-ink-2">{{ __('Your blocks, sats, wins and best rank of the season on one card. Post it, or download it for your chats.') }}</p>
-                <livewire:share-button type="wrapped" :moment="$chain['season']->slug" :label="__('Post my season')" :wire:key="'wrapped-share-'.$chain['season']->slug" />
-            </div>
-        </section>
-    @endif
+        @if (! $trust['trusted'])
+            {{-- Not Trusted (T10): the rank and the two ways up; no opponent can fit before. --}}
+            <section class="rv-card flex max-w-[680px] flex-col gap-3 p-4 lg:p-6" data-test="wizard-empty" data-empty="not-trusted">
+                <span class="rv-tag is-bad self-start">{{ __('Rank :rank of :minimum', ['rank' => $trust['rank'], 'minimum' => $trust['minimum']]) }}</span>
+                <h2 class="rv-h2">{{ $trust['available'] ? __('You have rank :rank of :minimum', ['rank' => $trust['rank'], 'minimum' => $trust['minimum']]) : __('Trust ranks are not computed yet') }}</h2>
+                <p class="m-0 max-w-[60ch] text-[13px] text-ink-2">{{ __('From :minimum you are Trusted. A member who lists you as an opponent raises your rank.', ['minimum' => $trust['minimum']]) }}</p>
+                <div class="flex flex-wrap gap-3">
+                    <a href="{{ $invite }}" class="rv-b" data-test="wizard-invite">{{ __('Invite a member') }}</a>
+                    <a href="{{ route('settings.opponents') }}#trust" class="rv-b2">{{ __('How trust rises') }}</a>
+                </div>
+            </section>
+        @else
+            <div class="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-6">
+                <div class="flex min-w-0 flex-col gap-4 lg:col-span-7 lg:gap-6 xl:col-span-8">
+                    {{-- Stepper: Spiel → Modus → Gegner → Start (Block N); a chosen step opens again on a click. --}}
+                    <nav aria-label="{{ __('Wizard steps') }}" data-test="wizard-stepper" data-now="{{ $nowStep === false ? 'done' : $steps[$nowStep][0] }}">
+                        <ol class="m-0 grid list-none grid-cols-2 gap-2 p-0 sm:grid-cols-4">
+                            @foreach ($steps as $index => [$key, $label, $value])
+                                @php $state = $value !== null ? 'done' : ($index === $nowStep ? 'now' : 'next'); @endphp
+                                <li class="flex min-w-0" data-test="wizard-step-{{ $key }}" data-state="{{ $state }}" aria-current="{{ $index === $nowStep ? 'step' : 'false' }}">
+                                    @php $stepClass = ['flex min-h-14 w-full min-w-0 items-center gap-3 rounded-[4px] border px-3 py-2 text-left', 'border-line bg-card' => $state === 'done', 'border-btc bg-btc-tint' => $state === 'now', 'border-dashed border-line' => $state === 'next']; @endphp
+                                    @if ($state === 'done' && in_array($key, ['game', 'mode'], true))
+                                        <button type="button" wire:click="change('{{ $key }}')" @class([...$stepClass, 'cursor-pointer hover:border-btc']) data-test="wizard-change-{{ $key }}" aria-label="{{ __(':step: :value, change', ['step' => $label, 'value' => $value]) }}">
+                                    @else
+                                        <span @class($stepClass)>
+                                    @endif
+                                        <span @class(['rv-n shrink-0', 'is-o' => $state === 'now'])>@if ($state === 'done')<x-icon name="check" :size="14" class="text-win" />@else{{ $index + 1 }}@endif</span>
+                                        <span class="flex min-w-0 flex-col">
+                                            <span class="text-xs text-ink-2">{{ $label }}</span>
+                                            <b class="truncate text-[13px]">{{ $value ?? match ($key) { 'game' => __('Pick a game'), 'mode' => __('Pick a mode'), 'opponent' => __('Pick an opponent'), default => __('Block :height', ['height' => $this->nextBlock]) } }}</b>
+                                        </span>
+                                    @if ($state === 'done' && in_array($key, ['game', 'mode'], true))
+                                        </button>
+                                    @else
+                                        </span>
+                                    @endif
+                                </li>
+                            @endforeach
+                        </ol>
+                    </nav>
 
-    <section aria-label="{{ __('Chain stats') }}" @class(['grid grid-cols-2 lg:gap-4', 'gap-2' => $live, 'gap-3' => ! $live, 'lg:grid-cols-4' => $live, 'lg:grid-cols-5' => ! $live]) data-test="mining-stats">
-        @php
-            $minedOf = $hasChain ? __(':percent % of :supply', ['percent' => \App\Support\Formats::number($chain['mined'] / max(1, $chain['supply']) * 100, 1), 'supply' => $sats($chain['supply'])]) : '';
-            $payLabel = $payKey ? __(':game pays', ['game' => $shortKey($payKey)]) : __('A win pays');
-            $stats = match (true) {
-                // Live: no "Eras" tile, every pay card carries its game's era (plan "mining-page-clarity" P2/P5, 390 px height).
-                $live => [
-                    [__('Mined'), $sats($chain['mined']), $minedOf],
-                    [__('Left to mine'), $sats($chain['remaining']), __('mining stops at 0 or at the season end')],
-                    [__('Blocks'), (string) $chain['blocks'], trans_choice(':count today|:count today', $chain['blocks_today']), null, 'max-sm:col-span-2 max-sm:flex-row max-sm:items-baseline max-sm:gap-3'],
-                    // The cheapest to the dearest win now, the stream slides' figure, instead of one mode picked out of all.
-                    ($range = $this->winRange($chain['keys'])) === null
-                        ? [__('A win pays'), '0', __('no game mines right now')]
-                        : [__('A win pays'), $range[0] === $range[1] ? $sats($range[0]) : __(':low to :high', ['low' => $sats($range[0]), 'high' => $sats($range[1])]), __('sats per winner now, by mode'), 'stat-win-range'],
-                ],
-                $ended => [
-                    [__('Blocks'), (string) $chain['blocks'], __('at the season end')],
-                    [__('Mined'), $sats($chain['mined']), $minedOf],
-                    [__('Not mined'), $sats((int) $unmined), __('goes to the league reserve')],
-                    [__('Players who mined'), (string) $chain['miner_count'], __('each paid once, after the review')],
-                    [__('Season'), trans_choice(':count week|:count weeks', (int) round($chain['season']->genesis_at->diffInDays($chain['season']->ends_at) / 7)), __(':from to :to', ['from' => $date($chain['season']->genesis_at, 'j M'), 'to' => $date($chain['season']->ends_at, 'j M Y')])],
-                ],
-                default => [
-                    [__('Eras'), (string) $chain['parameters']->eras(), __('each game halves by what it mined')],
-                    // The board's saved chain draft only, as home and /rules: no server default is announced.
-                    PreSeason::potSats() === null
-                        ? [__('Supply'), '–', __('not announced yet')]
-                        : [__('Supply'), $sats(PreSeason::potSats()), __('the most it pays out, after the season')],
-                    [__('Mined'), '0', __('nothing before Block 0')],
-                    [__('Blocks'), '0', __('Block 1 follows Block 0')],
-                    [$payLabel, $payKey ? $sats($chain['rewards_now'][$payKey]) : '0', __('sats per winner, era :era', ['era' => 1])],
-                ],
-            };
-        @endphp
-        @foreach ($stats as $stat)
-            @php
-                [$label, $value, $sub] = $stat;
-            @endphp
-            <div @class(['rv-card flex min-w-0 flex-col gap-1', 'p-3 lg:p-4' => $live, 'p-4' => ! $live, 'max-sm:hidden' => $live && $loop->last, 'col-span-2 lg:col-span-1' => $loop->last && $loop->count % 2 === 1, $stat[4] ?? '' => isset($stat[4])]) @if (isset($stat[3])) data-test="{{ $stat[3] }}" @endif>
-                <span class="rv-m">{{ $label }}</span>
-                <b @class(['font-display leading-tight lg:text-[26px]', 'text-[20px]' => $live, 'text-[22px]' => ! $live])>{{ $value }}</b>
-                <span class="rv-m">{{ $sub }}</span>
-            </div>
-        @endforeach
-    </section>
-
-    @if ($live)
-        @php
-            // What a win pays, one card per share key of ChainOverview::keys() (plan "mining-page-clarity" P3): the
-            // modes that mine, one chip per mode and figure (the sizes of a group together while they pay the same), read
-            // from the same rows as the eras table below and the stream slides.
-            $payCards = [];
-            foreach ($chain['keys'] as $shareKey => $key) {
-                if ($key['pot'] === 0) {
-                    continue;
-                }
-                $chips = [];
-                foreach ($key['modes'] as $weightKey => $mode) {
-                    if (! ChainOverview::mines((string) $weightKey) || $mode['pays'] <= 0) {
-                        continue;
-                    }
-                    [$modeGame, $modeName] = explode('/', (string) $weightKey, 2);
-                    $label = $modeGame === 'chess' ? \App\Support\Chess\ChessModes::short($modeName) : \Illuminate\Support\Str::ucfirst((string) preg_replace('/\s+\d+\+\d+$/', '', GameNames::mode($modeGame, $modeName)));
-                    $chips[$modeName.'|'.$mode['pays']] ??= ['label' => $label, 'pays' => (int) $mode['pays'], 'keys' => []];
-                    $chips[$modeName.'|'.$mode['pays']]['keys'][] = (string) $weightKey;
-                }
-                usort($chips, fn (array $a, array $b): int => $a['pays'] <=> $b['pays']);
-                $payCards[] = ['key' => $key, 'chips' => $chips];
-            }
-            // Which games mine a block now and which do not (casual and own-copy games): the registry's list entries.
-            $mineGames = [[], []];
-            foreach ($registry->listed() as $listedSlug => $listedGame) {
-                $members = $registry->covered($listedSlug);
-                $minesNow = collect(array_keys($inForce->weights))->contains(fn (string $weightKey): bool => in_array(explode('/', $weightKey, 2)[0], $members, true)
-                    && ChainOverview::mines($weightKey) && ($chain['keys'][$inForce->shareKey(explode('/', $weightKey, 2)[0])]['era'] ?? null) !== null);
-                $mineGames[$minesNow ? 0 : 1][] = __($registry->listedName($listedSlug));
-            }
-        @endphp
-        <section aria-labelledby="eras-h" class="flex min-w-0 flex-col gap-2 lg:gap-3" data-test="mining-keys">
-            <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <h2 id="eras-h" class="rv-h2">{{ __('What a win pays') }}</h2>
-                {{-- Phone: the stat tile "A win pays" is hidden there (one tile row less), so its range stands in this caption. --}}
-                @if (($range ?? null) !== null)
-                    <span class="rv-m max-sm:hidden">{{ __('sats per winner, now') }}</span>
-                    <span class="rv-m sm:hidden" data-test="pay-range-phone">{{ __(':range sats per winner, now', ['range' => $range[0] === $range[1] ? $sats($range[0]) : __(':low to :high', ['low' => $sats($range[0]), 'high' => $sats($range[1])])]) }}</span>
-                @else
-                    <span class="rv-m">{{ __('sats per winner, now') }}</span>
-                @endif
-            </div>
-            {{-- One card, a column per share group (a row on a phone), not one card each: the groups are parts of one
-                 answer. What each mode pays reads as a price board, label over figure, so no figure ever wraps or
-                 scrolls out of sight at 390 px (fix round 2026-11-21: the chips wrapped to two lines per group). --}}
-            <div class="rv-card grid grid-cols-1 divide-y divide-hairline lg:grid-cols-[repeat(auto-fit,minmax(280px,1fr))] lg:divide-x lg:divide-y-0" data-test="key-halvings">
-                @foreach ($payCards as $card)
-                    @php($key = $card['key'])
-                    <article class="flex min-w-0 flex-col gap-1.5 p-3 lg:gap-2 lg:p-4" data-test="key-halving" data-key="{{ $key['key'] }}" data-era="{{ $key['era'] ?? 'closed' }}">
-                        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                            <h3 class="m-0 text-[16px] font-bold">{{ ChainOverview::gameLabel($key['key']) }}</h3>
-                            <span class="rv-tag is-btc" data-test="key-era">{{ $key['closed'] ? __('mined out') : __('Era :era of :eras', ['era' => $key['era'], 'eras' => $key['eras']]) }}</span>
-                        </div>
-                        @if ($card['chips'] !== [])
-                            <ul class="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(76px,1fr))] gap-x-3 gap-y-1 p-0" aria-label="{{ __('A win mines now, in sats per winner') }}" data-test="key-pays">
-                                @foreach ($card['chips'] as $chip)
-                                    <li class="flex min-w-0 flex-col" data-test="pay-chip" data-keys="{{ implode(',', $chip['keys']) }}" data-pays="{{ $chip['pays'] }}"
-                                        @if (count($chip['keys']) > 1) title="{{ collect($chip['keys'])->map(fn (string $chipKey): string => ChainOverview::keyLabel($chipKey))->implode(', ') }}" @endif>
-                                        <span class="truncate text-xs text-ink-2">{{ $chip['label'] }}</span>
-                                        <b class="font-display text-[16px] leading-tight text-btc-hi tabular-nums">{{ $sats($chip['pays']) }}</b>
+                    @if ($tile === null)
+                        <section aria-labelledby="wizard-games-h" class="flex flex-col gap-3" data-test="wizard-games">
+                            <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                                <h2 id="wizard-games-h" class="rv-h2">{{ __('Game') }}</h2>
+                                <span class="rv-m">{{ trans_choice(':count game mines now|:count games mine now', count($this->games)) }}</span>
+                            </div>
+                            <ul class="m-0 grid list-none grid-cols-2 gap-3 p-0 md:grid-cols-3 xl:grid-cols-5">
+                                @foreach ($this->games as $game)
+                                    <li class="flex min-w-0" wire:key="wizard-game-{{ $game['slug'] }}">
+                                        <button type="button" wire:click="pickGame('{{ $game['slug'] }}')" class="flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-[4px] border border-line bg-card text-left hover:border-btc" data-test="wizard-game" data-game="{{ $game['slug'] }}">
+                                            <x-game-cover :game="$game['slug']" size="thumb" class="aspect-video h-auto w-full object-cover" />
+                                            <span class="flex min-w-0 flex-col gap-0.5 p-2.5">
+                                                <b class="truncate text-[13px]">{{ $game['name'] }}</b>
+                                                <span class="truncate text-xs text-btc-hi tabular-nums">{{ count($game['modes']) > 1 ? __('up to :sats sats', ['sats' => $sats($game['max'])]) : __(':sats sats', ['sats' => $sats($game['max'])]) }}</span>
+                                            </span>
+                                        </button>
+                                    </li>
+                                @endforeach
+                                @if ($this->seriesGames !== [])
+                                    <li class="flex min-w-0" data-test="wizard-series" title="{{ implode(', ', $this->seriesGames) }}">
+                                        <span class="flex min-h-24 w-full items-center justify-center rounded-[4px] border border-dashed border-line p-3 text-center text-xs text-ink-2">{{ __('Series games do not mine yet') }}</span>
+                                    </li>
+                                @endif
+                            </ul>
+                        </section>
+                    @elseif ($mode === null)
+                        <section aria-labelledby="wizard-modes-h" class="flex flex-col gap-3" data-test="wizard-modes">
+                            <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                                <h2 id="wizard-modes-h" class="rv-h2">{{ __('Mode') }}</h2>
+                                <span class="rv-m">{{ __('sats per winner') }}</span>
+                                @if ($this->moves !== null)
+                                    <span class="rv-tag ml-auto" data-test="wizard-moves">{{ __('counts from move :moves', ['moves' => $this->moves]) }}</span>
+                                @endif
+                            </div>
+                            <ul class="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-3">
+                                @foreach ($tile['modes'] as $modeKey => $pays)
+                                    <li class="flex min-w-0" wire:key="wizard-mode-{{ $modeKey }}">
+                                        <button type="button" wire:click="pickMode('{{ $modeKey }}')" class="flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 rounded-[4px] border border-line bg-card px-4 text-left hover:border-btc" data-test="wizard-mode" data-mode="{{ $modeKey }}">
+                                            <span class="truncate text-[14px]">{{ $this->modeLabel($tile['slug'], $modeKey) }}</span>
+                                            <b class="font-display text-[18px] text-btc-hi tabular-nums">{{ $sats($pays) }}</b>
+                                        </button>
                                     </li>
                                 @endforeach
                             </ul>
-                        @endif
-                        <div class="flex items-center gap-3">
-                            <span class="block h-1 min-w-0 grow overflow-hidden rounded-[2px] bg-raised" aria-hidden="true">
-                                <span class="block h-full bg-btc" style="width: {{ $key['pot'] > 0 ? min(100, round(100 * $key['mined'] / $key['pot'], 2)) : 0 }}%"></span>
-                            </span>
-                            <span class="rv-m shrink-0 tabular-nums max-sm:sr-only" data-test="key-mined">{{ __(':mined of :pot sats mined', ['mined' => $sats($key['mined']), 'pot' => $sats($key['pot'])]) }}</span>
-                        </div>
-                        <span @class(['text-xs leading-snug tabular-nums lg:text-[13px]', 'text-btc-hi' => ! $key['closed'], 'text-ink-2' => $key['closed']]) data-test="key-next-halving">{{ ChainOverview::halvingLine($key) }}</span>
-                    </article>
-                @endforeach
-            </div>
-            {{-- Which games mine and which do not, in one line: each group with its caption in words (never the colour
-                 alone); on a phone the line scrolls sideways under an edge fade (R8, the chip track's pattern), from sm on it wraps
-                 (the fade is phone-only, a clipped desktop line would hide games). --}}
-            <div class="rv-chips-track gap-x-6 gap-y-2 text-[13px] whitespace-nowrap sm:flex-wrap" data-test="mining-games">
-                @foreach ([[__('Mine blocks now'), $mineGames[0], true], [__('Mine no block'), $mineGames[1], false]] as [$caption, $names, $mines])
-                    @if ($names !== [])
-                        <div class="flex flex-none items-center gap-1.5 sm:flex-[0_1_auto] sm:flex-wrap" data-test="{{ $mines ? 'games-mine' : 'games-mine-not' }}">
-                            <span class="mr-1 text-ink-2">{{ $caption }}</span>
-                            @foreach ($names as $name)
-                                <span @class(['rv-tag', 'is-btc' => $mines])>{{ $name }}</span>
+                        </section>
+                    @elseif ($hyper)
+                        {{-- Hyperbitcoinization: no pre-start check (plan scope); the conditions a table needs to mine. --}}
+                        <section class="rv-card flex flex-col gap-3 p-4 lg:p-6" data-test="wizard-hyper">
+                            <h2 class="rv-h2">{{ __('What a table needs to mine') }}</h2>
+                            <ul class="m-0 flex list-none flex-wrap gap-2 p-0">
+                                @foreach ([__('Every seat Trusted'), __('All list each other'), __('No bots')] as $condition)
+                                    <li class="inline-flex min-h-8 items-center gap-2 rounded-[4px] border border-line px-3 text-[13px]"><x-icon name="check" :size="14" class="text-ink-2" />{{ $condition }}</li>
+                                @endforeach
+                            </ul>
+                            <p class="m-0 text-xs text-ink-3">{{ __('Checked after the match.') }}</p>
+                        </section>
+                    @else
+                        <section aria-labelledby="wizard-opponents-h" class="flex flex-col gap-3" data-test="wizard-opponents">
+                            <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                                <h2 id="wizard-opponents-h" class="rv-h2">{{ __('Opponent') }}</h2>
+                                <ul class="m-0 flex list-none flex-wrap gap-2 p-0" aria-label="{{ __('Summary') }}" data-test="wizard-summary">
+                                    <li class="inline-flex min-h-9 items-center gap-2 rounded-[4px] border border-win-ring px-3 text-[13px] whitespace-nowrap" data-test="wizard-summary-fits"><b class="font-display text-[16px] text-win">{{ $counts['fits'] }}</b>{{ __('fit') }}</li>
+                                    <li class="inline-flex min-h-9 items-center gap-2 rounded-[4px] border border-btc px-3 text-[13px] whitespace-nowrap" data-test="wizard-summary-once"><b class="font-display text-[16px] text-btc">{{ $counts['once'] }}</b>{{ __('fit once') }}</li>
+                                    <li class="inline-flex min-h-9 items-center gap-2 rounded-[4px] border border-live-ring px-3 text-[13px] whitespace-nowrap" data-test="wizard-summary-blocked"><b class="font-display text-[16px] text-loss">{{ $counts['blocked'] }}</b>{{ __('blocked') }}</li>
+                                </ul>
+                                <span class="rv-m inline-flex items-center gap-1.5 lg:ml-auto"><x-icon name="clock" :size="14" />{{ __('checked now, for :game :mode', ['game' => $tile['name'], 'mode' => $this->modeLabel($tile['slug'], $mode)]) }}</span>
+                            </div>
+                            <ul class="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-xs text-ink-2" aria-label="{{ __('The checks') }}" data-test="wizard-legend">
+                                @foreach ($cubeMeta as $key => [$icon, $label])
+                                    <li class="inline-flex items-center gap-1.5" data-cube="{{ $key }}"><x-icon :name="$icon" :size="14" />{{ $label }}</li>
+                                @endforeach
+                                @if ($this->moves !== null)
+                                    <li class="inline-flex items-center gap-1.5" data-test="wizard-moves">{{ __('counts from move :moves', ['moves' => $this->moves]) }}</li>
+                                @endif
+                            </ul>
+
+
+                            @if ($verdicts === [])
+                                <p class="m-0 text-[13px] text-ink-2" data-test="wizard-no-candidates">{{ __('Nobody to check yet: nobody lists you, you list nobody, and you have not played anyone.') }}</p>
+                            @endif
+
+                            @foreach ($groups as $group => $members)
+                                <div class="flex flex-col gap-2" @if ($group === 'fits') id="wizard-fits" @endif data-test="wizard-group" data-group="{{ $group }}" wire:key="wizard-group-{{ $group }}">
+                                    {{-- Design call (P3): the group header is the icon and the count only; the cards carry the words. --}}
+                                    <h3 class="m-0 inline-flex items-center gap-2 text-[13px] font-normal text-ink-2" aria-label="{{ $groupMeta[$group][1] }}: {{ count($members) }}" title="{{ $groupMeta[$group][1] }}">
+                                        <x-icon :name="$groupMeta[$group][0]" :size="14" @class(['text-win' => $group === 'fits', 'text-btc' => $group === 'once', 'text-loss' => ! in_array($group, ['fits', 'once'], true)]) />
+                                        <span aria-hidden="true" class="rounded-[2px] bg-raised px-1.5 text-xs tabular-nums" data-test="wizard-group-count">{{ count($members) }}</span>
+                                    </h3>
+                                    @foreach ($members as $verdict)
+                                        @php
+                                            $card = $this->card($verdict);
+                                            $user = $verdict->opponent;
+                                            $isSelected = $selected !== null && $selected->opponent->id === $user->id;
+                                        @endphp
+                                        <article @class(['flex min-w-0 flex-col gap-2 rounded-[4px] border-l-[3px] bg-card p-3 shadow-ring lg:p-4',
+                                                    'border-win' => $group === 'fits', 'border-btc' => $group === 'once', 'border-loss' => ! $verdict->mines(), 'outline outline-1 outline-btc' => $isSelected])
+                                                 data-test="wizard-opponent" data-status="{{ $verdict->status }}" data-reason="{{ $verdict->reason ?? '' }}" data-npub="{{ $user->npub }}" wire:key="wizard-opponent-{{ $user->id }}">
+                                            <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                                            @if ($verdict->mines())
+                                                <button type="button" wire:click="pickOpponent('{{ $user->npub }}')" class="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 text-left" data-test="wizard-pick" aria-pressed="{{ $isSelected ? 'true' : 'false' }}">
+                                                    <x-avatar :user="$user" :size="28" class="shrink-0 rounded-full" /><b class="truncate text-[14px]">{{ $user->displayName() }}</b>
+                                                </button>
+                                            @else
+                                                <span class="flex min-h-11 min-w-0 items-center gap-2"><x-avatar :user="$user" :size="28" class="shrink-0 rounded-full" /><b class="truncate text-[14px]">{{ $user->displayName() }}</b></span>
+                                            @endif
+                                            <ul class="m-0 flex list-none gap-1 p-0" aria-label="{{ __('Checks for :name', ['name' => $user->displayName()]) }}" data-test="wizard-cubes">
+                                                @foreach ($this->cubes($verdict) as $key => $state)
+                                                    <li class="flex size-7 items-center justify-center rounded-[2px] border {{ $cubeClass($state) }}" data-cube="{{ $key }}" data-state="{{ $state }}" role="img" aria-label="{{ $cubeMeta[$key][1] }}: {{ $stateWord($state) }}" title="{{ $cubeMeta[$key][1] }}: {{ $stateWord($state) }}">
+                                                        <x-icon :name="$cubeMeta[$key][0]" :size="14" />
+                                                    </li>
+                                                @endforeach
+                                            </ul>
+                                            </div>
+                                            <div class="flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-2">
+                                            <div class="flex min-w-0 flex-[1_1_16rem] flex-col gap-0.5">
+                                                <b class="text-[13px]" data-test="wizard-card-label">{{ $card['label'] }}</b>
+                                                <span class="text-xs leading-snug text-ink-2" data-test="wizard-card-fact">{{ $card['fact'] }}</span>
+                                            </div>
+                                            <div class="flex min-w-0 max-md:w-full md:justify-end" data-test="wizard-way-out" data-action="{{ $card['action'] }}">
+                                                @switch ($card['action'])
+                                                    @case ('start')
+                                                        @if ($this->startsChallenge())
+                                                            <a href="{{ $this->startUrl($user) }}" class="rv-b is-sm whitespace-nowrap max-md:w-full" data-test="wizard-card-start">{{ __('Challenge') }}</a>
+                                                        @else
+                                                            <button type="button" wire:click="pickOpponent('{{ $user->npub }}')" class="rv-b2 is-sm whitespace-nowrap max-md:w-full" data-test="wizard-card-pick">{{ $isSelected ? __('Selected') : __('Choose') }}</button>
+                                                        @endif
+                                                        @break
+                                                    @case ('opponent-button')
+                                                        <livewire:opponent-button :player="$user" inline :note="false" :wire:key="'wizard-add-'.$user->id" />
+                                                        @break
+                                                    @case ('nudge')
+                                                        {{-- P5 replaces this with the Nostr nudge; until then the invite page. --}}
+                                                        <a href="{{ $invite }}" class="rv-b2 is-sm whitespace-nowrap max-md:w-full" data-test="wizard-nudge">{{ __('Nudge on Nostr') }}</a>
+                                                        @break
+                                                    @case ('trust')
+                                                        <a href="{{ route('settings.opponents') }}#trust" class="rv-b2 is-sm whitespace-nowrap max-md:w-full">{{ __('How trust rises') }}</a>
+                                                        @break
+                                                    @case ('circle')
+                                                        <a href="{{ route('settings.opponents') }}" class="rv-b2 is-sm whitespace-nowrap max-md:w-full">{{ __('A second opponent opens your circle') }}</a>
+                                                        @break
+                                                    @case ('countdown')
+                                                        <span class="inline-flex flex-col items-start gap-1 text-xs text-ink-2 md:items-end">{{ __('Again tomorrow') }}<x-ui.countdown :at="$card['next_day']" units="hms" size="sm" :label="__('Again in')" /></span>
+                                                        @break
+                                                    @case ('clan')
+                                                        <span class="text-xs text-ink-2">{{ __('No way out: pick another opponent') }}@if ($counts['fits'] + $counts['once'] > 0) · <a href="#wizard-fits" class="rv-lk">{{ __('Fitting opponents') }}</a>@endif</span>
+                                                        @break
+                                                    @case ('games')
+                                                        <button type="button" wire:click="change('game')" class="rv-b2 is-sm whitespace-nowrap">{{ __('Games that mine') }}</button>
+                                                        @break
+                                                    @default
+                                                        <span class="text-xs text-ink-3">{{ __('No way out this season') }}</span>
+                                                @endswitch
+                                            </div>
+                                            </div>
+                                        </article>
+                                    @endforeach
+                                </div>
                             @endforeach
+
+                            <a href="{{ $invite }}" class="rv-b2 self-start" data-test="wizard-invite-more"><x-icon name="user" :size="14" />{{ __('Invite more opponents') }}</a>
+                        </section>
+                    @endif
+
+                    {{-- Phone: the start of the selected opponent stays above the tab bar while the list scrolls; a child of the column, not of the list, so sticky can lift it above the list's top. --}}
+                    @if ($selected !== null)
+                        <div class="sticky bottom-[calc(var(--tabbar-h,0px)+8px)] z-10 flex flex-col gap-2 rounded-[4px] border border-btc bg-ground p-3 shadow-ring lg:hidden" data-test="wizard-start-phone">
+                            <div class="flex items-center gap-2 text-[13px]">
+                                <b class="truncate">{{ $selected->opponent->displayName() }}</b>
+                                <span class="truncate text-xs text-ink-2">{{ $tile['name'] }} {{ $this->modeLabel($tile['slug'], $mode) }}</span>
+                                <b class="ml-auto font-display text-[16px] whitespace-nowrap text-btc-hi tabular-nums">{{ __(':sats sats', ['sats' => $sats($tile['modes'][$mode])]) }}</b>
+                            </div>
+                            <a href="{{ $this->startUrl($selected->opponent) }}" class="rv-b h-12 w-full" data-test="wizard-start-button-phone">{{ $this->startsChallenge() ? __('Challenge :name', ['name' => $selected->opponent->displayName()]) : __('Join the rated queue') }}</a>
                         </div>
                     @endif
-                @endforeach
-            </div>
-    @endif
+                </div>
 
-    {{-- Every game in its own halving (`season-chain-v2`): no era of the season, no date. Before the board saved a
-         draft the pots would announce a server default, so the section waits for it (as the supply tile). --}}
-    @if (! $live && ($ended || PreSeason::potSats() !== null))
-    <section aria-labelledby="keys-h" class="rv-card flex flex-col p-4 lg:p-6" data-test="mining-keys">
-        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h2 id="keys-h" class="rv-h2">{{ __('Halving per game') }}</h2>
-            <span class="rv-m">{{ match (true) { $ended => __('where each game stood at the season end'), $live => __('a game halves once it mined half of what its share still holds'), default => __('a game halves once it mined half of what its share still holds; values from the Pre-Season draft') } }}</span>
-        </div>
-        <x-key-halvings :keys="$chain['keys']" :live="$live" :ended="$ended" />
-    </section>
-    @endif
-
-    @if ($hasChain && ! $live)
-        @include('partials.mining-supply')
-    @endif
-
-    @if ($live)
-        {{-- The full era-by-mode table, closed: the cards above answer what a win pays now (plan P3). --}}
-        <details class="rv-adv min-w-0" data-test="mining-eras">
-            <summary><x-icon name="chevron-down" :size="16" />{{ __('Show all eras') }} <span class="rv-m font-normal max-sm:hidden">{{ __('sats per winner in each era of a game') }}</span></summary>
-    @else
-    <section aria-labelledby="eras-h" class="rv-card flex min-w-0 flex-col p-0" data-test="mining-eras">
-        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 p-4">
-            <h2 id="eras-h" class="rv-h2">{{ __('What a win pays') }}</h2>
-            <span class="rv-m">{{ $live || $ended ? __('sats per winner in each era of a game') : __('sats per winner in each era of a game, values from the Pre-Season draft') }}</span>
-        </div>
-    @endif
-        {{-- The table scrolls inside its card, never the page (it ran 970 px wide at 390, 2430 px in a 1342 px card at
-             1440): the edge fades say there is more on that side (the chain viewport's pattern), the region takes the
-             keyboard. --}}
-        <x-ui.scroll-x :label="__('What a win pays, scrolls sideways')" data-test="mining-eras-scroll">
-            <table class="rv-tb sn-tb">
-                <thead>
-                    <tr>
-                        <th scope="col">{{ __('Era') }}</th>
-                        <th scope="col"><span class="sr-only">{{ $payKey ? __(':game pays', ['game' => $shortKey($payKey)]) : '' }}</span></th>
-                        @foreach (array_keys($chain['rewards_now']) as $key)
-                            <th scope="col" class="is-r" @unless (ChainOverview::mines($key)) data-test="reward-not-open" @endunless>{{ $shortKey($key) }}</th>
-                        @endforeach
-                        @foreach ($games as $game)
-                            <th scope="col" class="is-r">{{ __(':game mined', ['game' => ChainOverview::gameLabel($game)]) }}</th>
-                        @endforeach
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach ($chain['schedule'] as $row)
-                        @php($pay = $payKey === null ? 0 : (int) ($row['rewards'][$payKey] ?? 0))
-                        <tr>
-                            <td class="text-btc">{{ $row['era'] }}</td>
-                            <td>
-                                @if ($firstPay > 0)
-                                    <span class="flex items-center gap-2">
-                                        <span class="sn-bar" style="width: {{ max(2, round(60 * $pay / $firstPay)) }}px" aria-hidden="true" data-test="era-pay-bar"></span>
-                                        <span class="font-display text-[13px] text-btc-hi tabular-nums">{{ $sats($pay) }}</span>
-                                    </span>
-                                @endif
-                            </td>
-                            @foreach ($row['rewards'] as $key => $reward)
-                                {{-- A game's own era, marked per cell: chess may stand in era 2 while the board games are in era 1. --}}
-                                @php($payNow = $live && ChainOverview::mines((string) $key) && in_array($shareOf[$key] ?? '', $row['keys'], true))
-                                <td @class(['is-r tabular-nums', 'text-ink-3' => ! ChainOverview::mines((string) $key), 'font-bold text-btc-hi' => $payNow]) @if ($payNow) data-test="pays-now" data-key="{{ $key }}" @endif>{{ ChainOverview::mines((string) $key) ? $sats($reward) : '–' }}</td>
-                            @endforeach
-                            @foreach ($games as $game)
-                                @php($minedHere = (int) ($hasChain ? ($chain['mined_by_game_and_era'][$game][$row['era']] ?? 0) : 0))
-                                @php($capHere = (int) ($row['caps'][$game] ?? 0))
-                                <td @class(['is-r tabular-nums', 'text-ink-2' => ! ($live && in_array($game, $row['keys'], true)), 'text-btc-hi' => $live && in_array($game, $row['keys'], true)])>
-                                    {{ $sats($minedHere) }} / {{ $sats($capHere) }}
-                                    @if ($minedHere > 0)
-                                        {{-- How much of the game's era cap is mined, as a bar under the numbers (P53). --}}
-                                        <span class="mt-1 ml-auto block h-1 w-full max-w-24 overflow-hidden rounded-[2px] bg-raised" aria-hidden="true" data-test="era-cap-bar">
-                                            <span class="block h-full bg-btc" style="width: {{ $capHere > 0 ? min(100, round(100 * $minedHere / $capHere, 2)) : 0 }}%"></span>
-                                        </span>
-                                    @endif
-                                </td>
-                            @endforeach
-                        </tr>
-                    @endforeach
-                </tbody>
-            </table>
-        </x-ui.scroll-x>
-        <div class="flex flex-col gap-1 p-4 rv-m">
-            @unless (collect(array_keys($chain['rewards_now']))->filter(fn (string $key): bool => str_starts_with($key, 'chess/'))->every(fn (string $key): bool => ChainOverview::mines($key)))
-                <span data-test="rated-chess-not-open">{{ __('Chess counts once rated chess opens; until then –.') }}</span>
-            @endunless
-            @unless (collect(array_keys($chain['rewards_now']))->reject(fn (string $key): bool => str_starts_with($key, 'chess/'))->every(fn (string $key): bool => ChainOverview::mines($key)))
-                <span data-test="rated-board-not-open">{{ __('Board games count once their rated games open; until then –.') }}</span>
-            @endunless
-            <span>{{ __('Mined / era size: a game enters its next era once it has mined this much; the block that crosses the line counts in full.') }}</span>
-            @if ($live)
-                <span>{{ __('Highlighted: the era each game stands in now.') }}</span>
-            @endif
-        </div>
-    @if ($live)
-        </details>
-        </section>
-    @else
-    </section>
-    @endif
-
-    <div @class(['grid grid-cols-1 lg:grid-cols-12 lg:gap-6', 'gap-3' => $live, 'gap-4' => ! $live]) data-test="mining-columns">
-        <div @class(['flex min-w-0 flex-col lg:col-span-8 lg:gap-6', 'gap-3' => $live, 'gap-4' => ! $live])>
-            @if ($live)
-                {{-- One chain block (plan "mining-page-clarity" P4, fix round 2026-11-21): the newest blocks as cubes, one
-                     line while no block exists; the block list, the supply over time and the wins that did not mine
-                     folded inside. A link to #block-N (the Mempool chain's, a cube's) opens the list first. --}}
-                <section aria-labelledby="latest-h" class="rv-card flex min-w-0 flex-col gap-3 p-3 sm:p-4 lg:p-6" data-test="mining-latest"
-                         x-data="{ reveal() { const target = location.hash.startsWith('#block-') ? document.getElementById(location.hash.slice(1)) : null; const list = target?.closest('details'); if (list && ! list.open) { list.open = true; target.scrollIntoView({ block: 'center' }); } } }"
-                         x-init="reveal()" x-on:hashchange.window="reveal()">
-                    <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                        <h2 id="latest-h" class="rv-h2">{{ __('The chain') }}</h2>
-                        @if ($chain['latest'] !== [])
-                            <span class="rv-m">{{ trans_choice(':count block mined, pending the season review|:count blocks mined, pending the season review', $chain['blocks']) }}</span>
-                        @endif
-                    </div>
-                    @if ($chain['latest'] === [])
-                        <p class="m-0 text-[13px] text-ink-2" data-test="chain-empty">{{ __('No block yet. The first fair rated win mines block 1.') }}</p>
-                    @else
-                        <x-ui.scroll-x :label="__('The newest blocks, scrolls sideways')" data-test="chain-cubes">
-                            {{-- The cube is a block box inside a flex item: as an inline span it ignored its 108 px and drew 0 x 0. --}}
-                            <ol class="m-0 flex list-none gap-4 p-0 pt-1 pb-1" x-on:click="if ($event.target.closest('[data-test=chain-cube]')) $refs.blocks.open = true">
-                                @foreach (array_slice($chain['latest'], 0, 6) as $block)
-                                    @php($blockGame = explode('/', (string) $block['key'], 2)[0])
-                                    <li class="flex flex-none">
-                                        <a href="#block-{{ $block['height'] }}" class="flex rounded-[2px]" data-test="chain-cube" aria-label="{{ __('Block :height', ['height' => $block['height']]) }}, {{ ChainOverview::keyLabel($block['key']) }}, {{ __(':sats sats', ['sats' => $sats($block['reward'])]) }}">
-                                            <span @class(['rv-cube', 'g-'.\App\Support\Matches\MatchBlocks::family($blockGame), 'is-newest' => $loop->first]) aria-hidden="true">
-                                                <span class="rv-cube-tp"></span>
-                                                <span class="rv-cube-sd"></span>
-                                                <span class="rv-cube-fr">
-                                                    <span class="rv-cube-k font-bold">{{ GameNames::cube($blockGame) }}</span>
-                                                    <span class="rv-cube-v">{{ $block['height'] }}</span>
-                                                    <span class="rv-cube-k">{{ $sats($block['reward']) }}</span>
-                                                    <span class="rv-cube-k">{{ $date($block['at'], 'D H:i') }}</span>
-                                                </span>
-                                            </span>
-                                        </a>
+                {{-- The start card (right column; on a phone after the list, the sticky bar above stands in for it). --}}
+                <aside class="flex min-w-0 flex-col gap-4 lg:col-span-5 xl:col-span-4" aria-label="{{ __('Start') }}">
+                    <section class="rv-card flex flex-col gap-3 p-4 lg:p-6" data-test="wizard-start">
+                        <div class="flex items-baseline justify-between gap-3">
+                            <h2 class="rv-h2">{{ __('Start') }}</h2>
+                            @if ($verdicts !== [])
+                                <span class="rv-m inline-flex items-center gap-1.5"><x-icon name="clock" :size="14" />{{ __('checked now') }}</span>
+                            @endif
+                        </div>
+                        @if ($tile === null || $mode === null)
+                            <p class="m-0 text-[13px] text-ink-2" data-test="wizard-start-pending">{{ $tile === null ? __('Pick a game, then a mode.') : __('Pick a mode.') }}</p>
+                        @elseif ($hyper)
+                            <b class="font-display text-[30px] leading-tight text-btc-hi tabular-nums">{{ __(':sats sats', ['sats' => $sats($tile['modes'][$mode])]) }}</b>
+                            <span class="rv-m">{{ __('per winner') }}</span>
+                            <a href="{{ $this->startUrl(null) }}" class="rv-b h-[52px] w-full" data-test="wizard-start-button" data-target="hyper">{{ __('Sit down') }}</a>
+                        @elseif ($selected !== null)
+                            @php $cubes = $this->cubes($selected); @endphp
+                            <div class="flex min-w-0 items-center gap-3">
+                                <x-avatar :user="$viewer" :size="32" class="shrink-0 rounded-full" />
+                                <span class="text-xs text-ink-2">{{ __('against') }}</span>
+                                <x-avatar :user="$selected->opponent" :size="32" class="shrink-0 rounded-full" />
+                                <span class="flex min-w-0 flex-col"><b class="truncate text-[14px]" data-test="wizard-start-opponent">{{ $selected->opponent->displayName() }}</b><span class="truncate text-xs text-ink-2">{{ $tile['name'] }} {{ $this->modeLabel($tile['slug'], $mode) }}</span></span>
+                                <span class="ml-auto flex shrink-0 flex-col items-center rounded-[4px] border border-dashed border-btc px-2 py-1 text-btc" data-test="wizard-start-block"><span class="text-[10px]">{{ __('Block') }}</span><b class="font-display text-[18px] leading-none">{{ $this->nextBlock }}</b></span>
+                            </div>
+                            <b class="font-display text-[30px] leading-tight text-btc-hi tabular-nums" data-test="wizard-start-sats">{{ __(':sats sats', ['sats' => $sats($tile['modes'][$mode])]) }}</b>
+                            <span class="rv-m -mt-2">{{ __('per winner') }}</span>
+                            <a href="{{ $this->startUrl($selected->opponent) }}" class="rv-b h-[52px] w-full" data-test="wizard-start-button" data-target="{{ $this->startsChallenge() ? 'challenge' : 'queue' }}">{{ $this->startsChallenge() ? __('Challenge :name', ['name' => $selected->opponent->displayName()]) : __('Join the rated queue') }}</a>
+                            <ul class="m-0 grid list-none grid-cols-2 gap-1.5 p-0" data-test="wizard-start-checks">
+                                @foreach ($cubes as $key => $state)
+                                    <li class="flex min-h-8 min-w-0 items-center gap-1.5 rounded-[4px] border px-2 text-xs {{ $cubeClass($state) }}" data-cube="{{ $key }}" data-state="{{ $state }}">
+                                        <x-icon :name="$state === 'once' ? 'link' : 'check'" :size="12" class="shrink-0" /><span class="truncate text-ink">{{ $cubeMeta[$key][1] }}</span>
                                     </li>
                                 @endforeach
-                            </ol>
-                        </x-ui.scroll-x>
-                    @endif
-                    @if ($chain['latest'] !== [] || $chain['rejected'] !== [])
-                        {{-- The folded parts of the chain as one list, a hairline between them (not a box each). --}}
-                        <div class="flex min-w-0 flex-col divide-y divide-hairline rounded-[4px] border border-hairline">
-                    @endif
-                    @if ($chain['latest'] !== [])
-                        <details class="rv-adv min-w-0 rounded-none border-0 bg-transparent" x-ref="blocks" data-test="mining-blocks">
-                            <summary><x-icon name="chevron-down" :size="16" />{{ trans_choice('The latest block|The latest :count blocks', count($chain['latest'])) }}</summary>
-                            <div class="flex flex-col px-4 pb-1">
-                                @foreach ($chain['latest'] as $block)
-                                    {{-- Anchored by height: the Mempool chain links a mined match here. --}}
-                                    <div id="block-{{ $block['height'] }}" class="grid scroll-mt-24 grid-cols-[56px_minmax(0,1fr)_auto] items-center gap-3 border-b border-hairline py-2.5 text-[13px] last:border-0 target:bg-btc-chip">
-                                        <b class="font-display text-base">{{ $block['height'] }}</b>
-                                        <span class="flex min-w-0 flex-col gap-0.5">
-                                            <span class="truncate">{{ $block['label'] }}, {{ ChainOverview::keyLabel($block['key']) }}</span>
-                                            <span class="truncate text-xs text-ink-2">{{ implode(', ', $block['winners']) }}</span>
-                                        </span>
-                                        <span class="flex flex-col items-end gap-0.5"><b class="tabular-nums">{{ $sats($block['reward']) }}</b><span class="text-xs whitespace-nowrap text-ink-3">{{ $date($block['at'], 'D H:i') }}</span></span>
-                                    </div>
-                                @endforeach
-                            </div>
-                        </details>
-                        @include('partials.mining-supply', ['folded' => true])
-                    @endif
-                    @if ($chain['rejected'] !== [])
-                        <details class="rv-adv min-w-0 rounded-none border-0 bg-transparent" data-test="mining-rejected">
-                            <summary><x-icon name="chevron-down" :size="16" />{{ __('Wins that did not mine') }} <span class="rv-m font-normal">{{ array_sum($chain['rejected']) }}</span></summary>
-                            <div class="flex flex-col px-4 pb-1">
-                                @foreach ($chain['rejected'] as $reason => $count)
-                                    <div class="flex items-center justify-between gap-3 border-b border-hairline py-2 text-[13px] last:border-0"><span>{{ ChainOverview::reasonLabel((string) $reason) }}</span><b class="tabular-nums">{{ $count }}</b></div>
-                                @endforeach
-                            </div>
-                        </details>
-                    @endif
-                    @if ($chain['latest'] !== [] || $chain['rejected'] !== [])
-                        </div>
-                    @endif
-                </section>
-            @elseif ($hasChain)
-                <section aria-labelledby="latest-h" class="rv-card flex flex-col gap-2 p-4 lg:p-6" data-test="mining-latest">
-                    <div class="flex flex-wrap items-baseline gap-x-3"><h2 id="latest-h" class="rv-h2">{{ __('Latest blocks') }}</h2><span class="rv-m">{{ __('mined, pending the season review') }}</span></div>
-                    @forelse ($chain['latest'] as $block)
-                        {{-- Anchored by height: the Mempool chain links a mined match here. --}}
-                        <div id="block-{{ $block['height'] }}" class="grid scroll-mt-24 grid-cols-[56px_minmax(0,1fr)_auto] items-center gap-3 border-b border-hairline py-2.5 text-[13px] last:border-0 target:bg-btc-chip">
-                            <b class="font-display text-base">{{ $block['height'] }}</b>
-                            <span class="flex min-w-0 flex-col gap-0.5">
-                                <span class="truncate">{{ $block['label'] }}, {{ ChainOverview::keyLabel($block['key']) }}</span>
-                                <span class="truncate text-xs text-ink-2">{{ implode(', ', $block['winners']) }}</span>
-                            </span>
-                            <span class="flex flex-col items-end gap-0.5"><b class="tabular-nums">{{ $sats($block['reward']) }}</b><span class="text-xs whitespace-nowrap text-ink-3">{{ $date($block['at'], 'D H:i') }}</span></span>
-                        </div>
-                    @empty
-                        <p class="m-0 py-4 text-[13px] text-ink-2">{{ $ended ? __('No block was mined this season.') : __('No block yet. The first fair rated win mines block 1.') }}</p>
-                    @endforelse
-                </section>
-
-                <section aria-labelledby="nomine-h" class="rv-card flex flex-col gap-2 p-4 lg:p-6" data-test="mining-rejected">
-                    <h2 id="nomine-h" class="rv-h2">{{ __('Wins that did not mine') }}</h2>
-                    @forelse ($chain['rejected'] as $reason => $count)
-                        <div class="flex items-center justify-between gap-3 border-b border-hairline py-2 text-[13px] last:border-0"><span>{{ ChainOverview::reasonLabel((string) $reason) }}</span><b class="tabular-nums">{{ $count }}</b></div>
-                    @empty
-                        <p class="m-0 text-[13px] text-ink-2">{{ __('Every rated win so far mined a block.') }}</p>
-                    @endforelse
-                </section>
-            @endif
-
-            @if ($live)
-                {{-- Live (plan P5): the ladders as one chip row, each to its game's ladder. --}}
-                <section aria-labelledby="lad-h" class="rv-card flex min-w-0 flex-col gap-2 p-3 sm:p-4" data-test="mining-ladders">
-                    <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1"><h2 id="lad-h" class="rv-h2">{{ __('Ladders') }}</h2><span class="rv-m max-sm:hidden">{{ __('rated and casual Elo per game and mode') }}</span></div>
-                    <x-ui.chips :label="__('Ladders')" test="mining-ladder" :items="collect($this->ladders)->map(fn (array $ladder): array => ['label' => $ladder['name'], 'href' => $ladder['href'], 'key' => $ladder['slug']])->values()->all()" />
-                </section>
-            @else
-            <section aria-labelledby="lad-h" class="rv-card flex flex-col p-0" data-test="mining-ladders">
-                <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 p-4"><h2 id="lad-h" class="rv-h2">{{ __('Ladders') }}</h2><span class="rv-m">{{ $live ? __('rated and casual Elo per game and mode') : __('casual Elo per game and mode, until Block 0') }}</span></div>
-                <table class="rv-tb">
-                    <tbody>
-                        @foreach ($this->ladders as $ladder)
-                            <tr data-test="mining-ladder-{{ $ladder['slug'] }}">
-                                {{-- Phones: no cover and the link as a 44 px chevron, so "Hyperbitcoinization" and the link fit 320 px (the row ran 418 px at 390). --}}
-                                <td class="w-[60px] max-sm:hidden"><x-game-cover :game="$ladder['slug']" size="thumb" class="h-6 w-[43px] rounded-[2px] object-cover" /></td>
-                                <td class="max-sm:w-full">{{ $ladder['name'] }}</td>
-                                <td class="text-ink-2 max-sm:hidden">{{ $ladder['modes'] }}</td>
-                                <td class="is-r max-sm:py-0 max-sm:pr-1"><a href="{{ $ladder['href'] }}" class="rv-lk inline-flex min-h-11 items-center justify-center whitespace-nowrap max-sm:min-w-11" data-test="mining-ladder-link"><span class="max-sm:sr-only">{{ __('Open the ladder') }}</span><x-icon name="next" :size="16" class="sm:hidden" /></a></td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            </section>
-            @endif
-
-            @unless ($live)
-                @include('partials.mining-rules')
-            @endunless
-        </div>
-
-        <div @class(['flex min-w-0 flex-col lg:col-span-4 lg:gap-6', 'gap-3' => $live, 'gap-4' => ! $live])>
-            {{-- Live: the top miners only once a block exists (plan P4); an empty list says nothing the chain does not. --}}
-            @unless ($live && $chain['blocks'] < 1)
-            <section aria-labelledby="miners-h" @class(['rv-card flex flex-col gap-3', 'p-3 sm:p-4' => $live, 'p-4' => ! $live]) data-test="mining-strongest">
-                <h2 id="miners-h" class="rv-h2">{{ $hasChain ? __('Top miners') : __('The strongest players') }}</h2>
-                @if ($hasChain)
-                    <div class="flex flex-col">
-                        @forelse ($shownMiners as $index => $miner)
-                            <div @class(['grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-3 border-b border-hairline py-2 text-[13px] last:border-0', 'max-sm:hidden' => $live && $index >= 3]) data-test="mining-miner">
-                                <span class="text-ink-3">{{ $index + 1 }}</span><span class="truncate">{{ $miner['name'] }}</span>
-                                <span class="text-right"><b class="tabular-nums">{{ $sats($miner['sats']) }}</b> <span class="text-xs text-ink-3">{{ trans_choice(':count block|:count blocks', $miner['blocks']) }}</span></span>
-                            </div>
-                        @empty
-                            <p class="m-0 py-2 text-[13px] text-ink-2">{{ __('Nobody has mined yet.') }}</p>
-                        @endforelse
-                    </div>
-                    @if ($live)
-                        {{-- The rest of the list folds, nothing is dropped (gate 2026-11-21): the phone shows the top 3, wider
-                             screens the top 5, the disclosure the remaining listed miners, and a count for any beyond the list. --}}
-                        @if ($phoneMore > 0)
-                            <details @class(['rv-adv min-w-0 rounded-none border-0 bg-transparent', 'sm:hidden' => $moreMiners === 0]) data-test="mining-miners-rest">
-                                <summary class="text-xs"><x-icon name="chevron-down" :size="16" />
-                                    <span class="sm:hidden" data-test="mining-miners-more-phone">{{ trans_choice('and :count more player mined|and :count more players mined', $phoneMore) }}</span>
-                                    <span class="max-sm:hidden" data-test="mining-miners-more">{{ trans_choice('and :count more player mined|and :count more players mined', $moreMiners) }}</span>
-                                </summary>
-                                <div class="mt-2 flex flex-col">
-                                    @foreach (array_slice($listedMiners, 3, null, true) as $index => $miner)
-                                        <div @class(['grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-3 border-b border-hairline py-2 text-[13px] last:border-0', 'sm:hidden' => $index < 5]) data-test="mining-miner-rest">
-                                            <span class="text-ink-3">{{ $index + 1 }}</span><span class="truncate">{{ $miner['name'] }}</span>
-                                            <span class="text-right"><b class="tabular-nums">{{ $sats($miner['sats']) }}</b> <span class="text-xs text-ink-3">{{ trans_choice(':count block|:count blocks', $miner['blocks']) }}</span></span>
-                                        </div>
-                                    @endforeach
-                                    @if ($beyondList > 0)
-                                        <p class="m-0 py-2 text-xs text-ink-3">{{ trans_choice('and :count more player mined|and :count more players mined', $beyondList) }}</p>
+                                @if ($this->moves !== null)
+                                    <li class="flex min-h-8 min-w-0 items-center gap-1.5 rounded-[4px] border border-line px-2 text-xs text-ink-2" data-test="wizard-moves"><span class="truncate">{{ __('counts from move :moves', ['moves' => $this->moves]) }}</span></li>
+                                @endif
+                            </ul>
+                            @if ($selected->status === RatedPairVerdict::FITS_ONCE)
+                                <p class="m-0 text-xs text-btc" data-test="wizard-start-once">{{ __('Same circle: this block is your only one together this season.') }}</p>
+                            @endif
+                            @if ($tile['kind'] === 'chess')
+                                {{-- P4b: the rated chess challenge to this opponent fills this slot (chessChallengeUrl()). --}}
+                                <div data-test="wizard-chess-challenge-slot" data-ready="{{ $this->chessChallengeUrl === null ? 'false' : 'true' }}">
+                                    @if ($this->chessChallengeUrl === null)
+                                        <p class="m-0 text-xs text-ink-3">{{ __('The rated queue pairs you with a mutual opponent who is online.') }}</p>
                                     @endif
                                 </div>
-                            </details>
+                            @endif
+                        @elseif ($lists['mutual'] === [])
+                            {{-- No mutual opponent (T10): the invite takes the start button's place; P5 brings the Nostr invite. --}}
+                            <div class="flex flex-col gap-2" data-test="wizard-empty" data-empty="no-mutual">
+                                <b class="text-[15px]">{{ __('Nobody fits yet: invite opponents') }}</b>
+                                <p class="m-0 text-[13px] text-ink-2">{{ __('Whoever lists you back stands here with a challenge.') }}</p>
+                                <a href="{{ $invite }}" class="rv-b h-[52px] w-full" data-test="wizard-invite">{{ __('Invite opponents') }}</a>
+                            </div>
+                        @else
+                            <div class="flex flex-col gap-2" data-test="wizard-empty" data-empty="all-blocked">
+                                <b class="text-[15px]">{{ trans_choice('Your :count opponent is blocked right now|All :count opponents are blocked right now', $counts['blocked']) }}</b>
+                                <p class="m-0 text-[13px] text-ink-2">{{ __('More opponents, more matches.') }}</p>
+                                <a href="{{ $invite }}" class="rv-b h-[52px] w-full" data-test="wizard-invite">{{ __('Invite opponents') }}</a>
+                                <a href="#wizard-opponents-h" class="rv-b2 w-full">{{ __('See the blocks') }}</a>
+                            </div>
                         @endif
-                        <p class="m-0 text-xs text-ink-3">{{ __('Paid once, after the season review.') }}</p>
-                    @else
-                        <p class="m-0 text-xs text-ink-3">{{ __('Sats mined wait for the season review; nobody is paid during the season.') }}</p>
-                    @endif
-                @else
-                    <div class="flex flex-col gap-3 rounded-[4px] border border-dashed border-line p-4">
-                        <b class="text-[14px]">{{ __('The list opens at Block 0') }}</b>
-                        <span class="text-[13px] text-ink-2">{{ __('From then on everyone with enough rated results stands here, with a Global Rating across all games.') }}</span>
-                        <a href="{{ route('ladder.strongest') }}" class="rv-lk self-start text-[13px]">{{ __('How it is counted') }}</a>
-                    </div>
-                @endif
-            </section>
-            @endunless
-
-            <section aria-labelledby="reserve-h" @class(['rv-card flex flex-col gap-3', 'p-3 sm:p-4' => $live, 'p-4' => ! $live]) data-test="mining-reserve">
-                <div class="flex items-baseline gap-3">
-                    <h2 id="reserve-h" class="rv-h2">{{ __('League reserve') }}</h2>
-                    <span class="grow"></span>
-                    <span class="rv-m" data-test="reserve-zap-count">{{ trans_choice(':count zap|:count zaps', $zaps['count']) }}</span>
-                </div>
-                @if ($unmined !== null)
-                    <div class="flex items-baseline justify-between gap-3 border-b border-hairline pb-2.5 text-[13px]" data-test="reserve-unmined">
-                        <span class="text-ink-2">{{ $live ? __('Unmined rest at the season end, at the current rate') : __('Unmined rest of the season') }}</span>
-                        <b class="whitespace-nowrap tabular-nums">{{ $live ? '~' : '' }}{{ $sats($unmined) }}</b>
-                    </div>
-                @endif
-                @if ($zaps['latest'] !== [])
-                    <ul class="m-0 flex list-none flex-col p-0 text-[13px]" data-test="reserve-zaps">
-                        @foreach ($zaps['latest'] as $zap)
-                            <li class="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-3 border-b border-hairline py-2 last:border-0">
-                                <span class="truncate">{{ $zap['name'] }}</span>
-                                <span class="whitespace-nowrap"><b class="tabular-nums">{{ $sats($zap['sats']) }}</b> Sats</span>
-                                <span class="text-xs whitespace-nowrap text-ink-3">{{ $date($zap['at'], 'j M') }}</span>
-                            </li>
-                        @endforeach
-                    </ul>
-                @endif
-                @if ($this->reserveZapQr !== null)
-                    <div class="flex items-center gap-3" data-test="reserve-zap">
-                        <div class="size-28 shrink-0 rounded-[4px] bg-white p-2" data-test="reserve-zap-qr">{!! $this->reserveZapQr !!}</div>
-                        <p class="m-0 rv-m">{{ __('Scan with a Lightning wallet or a Nostr client.') }}</p>
-                    </div>
-                @endif
-            </section>
-
-            @if ($hasChain && ! $live)
-                @include('partials.mining-payouts')
-            @endif
-
-            {{-- P45, rule R7: the season chain on Nostr (its genesis), the reserve's zap QR and a follow, one line at the end. --}}
-            <x-nostr-bar :bar="\App\Support\Nostr\NostrBar::season($chain['season'], $this->reserveZapQr)" />
-        </div>
-    </div>
-
-    @if ($hasChain && ! $live)
-        @include('partials.mining-review')
-    @endif
-
-    @if ($settlement !== null)
-        <section id="season-payouts" aria-labelledby="season-payouts-h" class="rv-card flex flex-col gap-3 p-4 lg:p-6" data-test="mining-season-payouts">
-            <h2 id="season-payouts-h" class="rv-h2">{{ __('Season payouts') }}</h2>
-            <p class="m-0 max-w-[68ch] text-xs leading-normal text-ink-2">{{ __('What each player was paid for their blocks, once, to the Lightning address in their Nostr profile. Each payment is a signed Payout event with the invoice and its preimage. No Lightning address in your profile? Add one so your sats can be paid.') }}</p>
-            @forelse ($settlement['paid'] as $payout)
-                <div class="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 border-b border-hairline py-2 text-[13px] last:border-0" data-test="mining-season-payout">
-                    <span class="truncate">@if ($payout->user)<x-player-link :user="$payout->user" />@else{{ $payout->name }}@endif</span>
-                    <b class="whitespace-nowrap">{{ $sats($payout->amount_sats) }} {{ __('sats') }}</b>
-                    <span class="text-xs text-ink-3">{{ trans_choice(':count block|:count blocks', $payout->blocks) }}, {{ $payout->paid_at ? $date($payout->paid_at, 'j M Y') : '' }}</span>
-                    @if ($payout->event)
-                        <a href="{{ LadderBoard::NJUMP.NostrKeys::nevent($payout->event->event_id, $payout->event->pubkey, 2157) }}" rel="noopener noreferrer" target="_blank" class="text-xs whitespace-nowrap text-proof underline decoration-proof/50 underline-offset-2" data-test="mining-season-payout-proof">{{ __('Payout event') }}<span class="sr-only"> {{ __('(opens njump.me in a new tab)') }}</span></a>
-                    @endif
-                </div>
-            @empty
-                <p class="m-0 text-[13px] text-ink-2">{{ __('No season payout has been paid yet.') }}</p>
-            @endforelse
-        </section>
-    @endif
-
-    {{-- How the season works: when a rated win mines a block, the supply and the genesis message (moved here from home, P3). --}}
-    @if ($live)
-        {{-- Reference, closed at the end (plan "mining-page-clarity" P5): how mining works, the rules in force, the change
-             log and the season review in one disclosure; "How mining works" in the hero opens it. --}}
-        <details id="season-reference" class="group min-w-0 rounded-lg bg-card" data-test="mining-reference">
-            <summary class="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 lg:px-6 [&::-webkit-details-marker]:hidden">
-                <h2 class="pl-h2">{{ __('How mining works, rules and change log') }}</h2>
-                <x-icon name="chevron-down" :size="18" class="shrink-0 text-ink-2 transition-transform duration-200 group-open:rotate-180" />
-            </summary>
-            <div class="flex min-w-0 flex-col gap-6 border-t border-hairline px-4 pt-4 pb-5 lg:px-6">
-                {{-- Plan "Season vs. Casual", P6: how to play Season 1 first; folded in here, so the page keeps its height budget. --}}
-                <x-season.how compact stateless />
-                @include('partials.season-rules', ['laterSeason' => $chain['season']?->slug !== App\Support\SeasonChain\SeasonRelease::SLUG, 'liveSeason' => Seasons::live(), 'bare' => true])
-                @include('partials.mining-rules')
-                @include('partials.mining-review')
-                @include('partials.mining-payouts')
+                    </section>
+                </aside>
             </div>
-        </details>
-    @else
-        <x-season.how />
-        @include('partials.season-rules', ['laterSeason' => $live && $chain['season']?->slug !== App\Support\SeasonChain\SeasonRelease::SLUG, 'liveSeason' => Seasons::live()])
+        @endif
     @endif
 </div>

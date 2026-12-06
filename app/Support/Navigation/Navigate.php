@@ -41,6 +41,7 @@ final class Navigate
         'clans.index',
         'games.index',
         'mining',
+        'mining.chain',
         'ladder.show',
         'ladder.strongest',
         'rules',

@@ -161,13 +161,13 @@ test('the live season on the production share set reads within its limits: the p
         miningTrustRun($user, max(0, $season->minimum_trust - 38));
         $page = visit(BrowserLogin::url($user))->page();
     } else {
-        $page = visit(ComputeUrl::from(route('mining', [], false)))->page();
+        $page = visit(ComputeUrl::from(route('mining.chain', [], false)))->page();
     }
 
     $page->context()->addInitScript(BrowserConsole::COLLECTOR);
     $page->setViewportSize($width, $height);
     $page->goto(ComputeUrl::from(route('locale.switch', $locale, false)));
-    $page->goto(ComputeUrl::from(route('mining', [], false)));
+    $page->goto(ComputeUrl::from(route('mining.chain', [], false)));
     $page->waitForLoadState('networkidle');
     BrowserWait::until($page, '() => document.readyState === "complete" && window.Alpine !== undefined && document.fonts.status === "loaded"', 10_000);
 
@@ -207,7 +207,7 @@ test('the live season on the production share set reads within its limits: the p
         $reached = '([id]) => ({ open: document.getElementById(id)?.closest("details")?.open ?? false, shown: document.getElementById(id)?.checkVisibility() ?? false })';
         $page->evaluate('() => { location.hash = "#block-1"; return new Promise((r) => setTimeout(r, 300)); }');
         $read['anchor on hash change'] = $page->evaluate($reached, ['block-1']);
-        $page->goto(ComputeUrl::from(route('mining', ['from' => 'mempool'], false)).'#block-2');
+        $page->goto(ComputeUrl::from(route('mining.chain', ['from' => 'mempool'], false)).'#block-2');
         $page->waitForLoadState('networkidle');
         BrowserWait::until($page, '() => document.readyState === "complete" && window.Alpine !== undefined', 10_000);
         $page->evaluate('() => new Promise((r) => setTimeout(r, 300))');
