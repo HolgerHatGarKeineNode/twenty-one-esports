@@ -19,6 +19,7 @@ use App\Models\User;
 use App\Support\Chess\ChessGameService;
 use App\Support\Chess\ChessInvites;
 use App\Support\Chess\ChessModes;
+use App\Support\Chess\ChessQueue;
 use App\Support\Chess\ChessRuleViolation;
 use App\Support\Chess\DailyChallenges;
 use App\Support\Chess\RatedChess;
@@ -274,3 +275,15 @@ test('the challenge page survives a roundtrip in every mode', function (string $
         ->call('$refresh')
         ->assertOk();
 })->with(['correspondence', 'rapid', 'blitz']);
+
+test('the queue takes only an open invite of the kind it searches for: a casual search leaves a rated invite open, a rated search a casual one', function (bool $invitedRated) {
+    app()->instance(TrustFacts::class, ratedChallengeFacts());
+    [$me, $friend] = [ratedChallengePlayer(), ratedChallengePlayer('chess/blitz')];
+    $invite = app(ChessInvites::class)->invite($me, $friend, 'blitz', rated: $invitedRated);
+
+    $game = app(ChessQueue::class)->join($friend, 'blitz', rated: ! $invitedRated);
+
+    expect($game)->toBeNull()
+        ->and(ChessGame::query()->count())->toBe(0)
+        ->and($invite->refresh()->status)->toBe(ChessInviteStatus::Pending);
+})->with(['a rated invite, a casual search' => true, 'a casual invite, a rated search' => false]);
