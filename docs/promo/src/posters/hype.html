@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Season 1 hype poster</title>
+<link rel="stylesheet" href="../lib/house.css">
+<style>
+/*
+ * Season 1 hype poster: what has been paid, what is still up for grabs, what a win pays.
+ * Every figure comes from FACTS below; each one names where it was read.
+ * Formats: ?f=x (1600×900, X) and ?f=feed (1080×1350, feed 4:5); ?lang=de|en.
+ */
+:root {
+  --c-chess: #22D3EE; --c-chess-2: #0D9488; --c-chess-d: #0E7490; --c-chess-d2: #134E4A;
+  --c-morris: #D9B77E; --c-morris-2: #A87A42; --c-morris-d: #6B4A22; --c-morris-d2: #4A3318;
+  --c-checkers: #60A5FA; --c-checkers-2: #3B82F6; --c-checkers-d: #1E40AF; --c-checkers-d2: #1E3A8A;
+  --c-other: #ADADB0; --c-other-2: #8B8B90;
+}
+html, body { background: var(--ground); }
+.poster { position: relative; overflow: hidden; background: var(--ground); }
+.poster.f-x { width: 1600px; height: 900px; }
+.poster.f-feed { width: 1080px; height: 1350px; }
+
+/* ground: one warm light from the jackpot side, a faint block grid, scanlines */
+.glow { position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(900px 620px at 18% 30%, rgba(247,147,26,.16), transparent 70%),
+    radial-gradient(700px 500px at 92% 100%, rgba(247,147,26,.08), transparent 70%); }
+.grid { position: absolute; inset: 0; pointer-events: none; opacity: .5;
+  background-image: linear-gradient(var(--hairline) 1px, transparent 1px), linear-gradient(90deg, var(--hairline) 1px, transparent 1px);
+  background-size: 48px 48px; mask-image: linear-gradient(180deg, #000 0, transparent 75%); }
+
+.frame { position: absolute; inset: 48px; display: grid; }
+.f-x .frame { grid-template-columns: 712px 1fr; grid-template-rows: 44px 1fr 214px; column-gap: 56px; row-gap: 28px;
+  grid-template-areas: "head head" "hero games" "pool pool"; }
+.f-feed .frame { inset: 40px 44px; grid-template-columns: minmax(0, 1fr); grid-template-rows: 44px auto auto 1fr 118px; row-gap: 20px;
+  grid-template-areas: "head" "hero" "games" "pool" "foot"; }
+
+/* ---------- head ---------- */
+.head { grid-area: head; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.head .logo { --logo: 26px; }
+.live { display: inline-flex; align-items: center; gap: 10px; font: 700 15px/1 var(--mono); color: var(--btc-hi);
+  border: 1px solid var(--btc-frame); background: rgba(247,147,26,.08); padding: 10px 14px; white-space: nowrap; }
+.live i { width: 9px; height: 9px; background: #FF3B3B; border-radius: 50%; box-shadow: 0 0 0 4px rgba(255,59,59,.18); }
+
+/* ---------- hero: the jackpot ---------- */
+.hero { grid-area: hero; display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+.kick { font: 700 17px/1 var(--mono); color: var(--btc); letter-spacing: .02em; margin-bottom: 18px; }
+.jack { font: 900 var(--jack, 112px)/.92 var(--disp); color: var(--btc); letter-spacing: -.035em; white-space: nowrap;
+  text-shadow: .045em .045em 0 var(--btc-deep); }
+.jack-unit { display: flex; align-items: baseline; gap: 18px; margin-top: 12px; flex-wrap: wrap; }
+.jack-unit b { font: 900 var(--unit, 50px)/1 var(--disp); color: var(--ink); letter-spacing: -.02em; }
+.jack-unit span { font: 700 var(--unit-s, 30px)/1.1 var(--disp); color: var(--ink); }
+.lead { font: 500 var(--lead, 21px)/1.45 var(--mono); color: var(--ink-2); margin-top: 22px; max-width: 34em; }
+.lead em { font-style: normal; color: var(--ink); font-weight: 700; }
+
+.paid { margin-top: 28px; display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 22px;
+  border: 1px solid var(--btc-frame); background: linear-gradient(90deg, rgba(247,147,26,.10), rgba(247,147,26,.02)); padding: 18px 22px;
+  border-left: 4px solid var(--btc); }
+.paid .bolt { grid-row: 1 / 3; width: 52px; height: 52px; display: grid; place-items: center; background: var(--btc); color: var(--on-btc); }
+.paid .bolt svg { width: 30px; height: 30px; }
+.paid .lab { font: 700 14px/1 var(--mono); color: var(--btc-hi); letter-spacing: .04em; }
+.paid .val { font: 900 var(--paid, 40px)/1.05 var(--disp); color: var(--ink); letter-spacing: -.02em; margin-top: 8px; white-space: nowrap; }
+.paid .val small { font: 700 .5em/1 var(--mono); color: var(--btc); letter-spacing: 0; margin-left: .25em; }
+.paid .sub { grid-column: 2; font: 500 16px/1.35 var(--mono); color: var(--ink-2); margin-top: 6px; }
+
+/* ---------- games: what a win pays ---------- */
+.games { grid-area: games; display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+.ghead { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.ghead b { font: 800 20px/1 var(--disp); color: var(--ink); letter-spacing: -.01em; white-space: nowrap; }
+.ghead span { font: 500 13px/1.2 var(--mono); color: var(--ink-3); text-align: right; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.tile { position: relative; background: var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; min-width: 0; }
+.tile .art { aspect-ratio: 16 / 9; background-size: cover; background-position: center; border-bottom: 1px solid var(--line); }
+.tile .tx { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
+.tile .nm { font: 700 var(--nm, 14px)/1.1 var(--disp); color: var(--ink); white-space: nowrap; overflow: hidden; }
+.tile .sats { font: 800 var(--sats, 24px)/1 var(--mono); color: var(--btc); white-space: nowrap; }
+.tile .sats small { font: 600 .55em/1 var(--mono); color: var(--btc-hi); margin-right: .3em; }
+.tile .sats i { font: 600 .5em/1 var(--mono); font-style: normal; color: var(--ink-3); margin-left: .3em; }
+.tile .md { font: 500 11.5px/1.35 var(--mono); color: var(--ink-3); min-height: 2.7em; }
+.tile.more { background: var(--well); border-style: dashed; border-color: var(--dash); }
+.tile.more .mosaic { aspect-ratio: 16 / 9; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, 1fr); gap: 2px; border-bottom: 1px dashed var(--dash); }
+.tile.more .mosaic span { background-size: cover; background-position: center; opacity: .75; }
+.tile.more .nm { color: var(--ink-2); }
+.tile.more .sats { color: var(--ink); font-size: calc(var(--sats, 24px) * .8); }
+
+/* ---------- mempool: the strip of the site, waiting for block 1 ---------- */
+.pool { grid-area: pool; position: relative; display: grid; align-items: end; border-top: 1px solid var(--line); padding-top: 18px; }
+.f-x .pool { grid-template-columns: auto auto 1fr; column-gap: 24px; }
+.f-x .pool .ctabox { justify-self: end; }
+.f-feed .pool { grid-template-columns: 1fr auto; column-gap: 28px; }
+.phead { position: absolute; top: 18px; left: 0; display: flex; align-items: baseline; gap: 14px; }
+.phead b { font: 900 22px/1 var(--disp); color: var(--ink); letter-spacing: -.02em; }
+.phead span { font: 500 13px/1 var(--mono); color: var(--ink-3); }
+.strip { display: flex; align-items: flex-end; gap: var(--gap, 18px); padding-top: 44px; padding-right: 22px; }
+.mcol { display: flex; flex-direction: column; gap: 20px; }
+.mcol .num { font: 500 12px/1 var(--mono); color: var(--ink-3); }
+.mc { --d: 12px; position: relative; width: var(--cw, 90px); height: var(--ch, 84px); padding: 8px 9px; display: flex; flex-direction: column; gap: 3px; color: var(--on-btc); }
+.mc::before, .mc::after { content: ''; position: absolute; pointer-events: none; background: var(--face); }
+.mc::before { left: 0; top: calc(var(--d) * -1); width: 100%; height: var(--d); filter: brightness(1.3); transform: skewX(-45deg); transform-origin: bottom left; }
+.mc::after { left: 100%; top: 0; width: var(--d); height: 100%; filter: brightness(.55); transform: skewY(-45deg); transform-origin: top left; }
+.mc .g { font: 700 11px/1 var(--mono); white-space: nowrap; }
+.mc .r { font: 900 17px/1 var(--disp); white-space: nowrap; }
+.mc .m { font: 500 10.5px/1.2 var(--mono); opacity: .8; white-space: nowrap; }
+.mc.fin.g-other { background: linear-gradient(180deg, var(--c-other), var(--c-other-2)); --face: var(--c-other); }
+.mc.fin.g-morris { background: linear-gradient(180deg, var(--c-morris), var(--c-morris-2)); --face: var(--c-morris); }
+.mc.fin.g-chess { background: linear-gradient(180deg, var(--c-chess), var(--c-chess-2)); --face: var(--c-chess); }
+.mc.run { background: var(--card); color: var(--ink); outline: 1px solid var(--line); outline-offset: -1px; --face: #2A2A30; overflow: visible; }
+.mc.run .fill { position: absolute; left: 0; right: 0; bottom: 0; height: var(--lvl); }
+.mc.run.g-other .fill { background: linear-gradient(180deg, #3A3A42, #2A2A30); }
+.mc.run.g-morris .fill { background: linear-gradient(180deg, var(--c-morris-d), var(--c-morris-d2)); }
+.mc.run > span { position: relative; }
+.mc.run .r { font-size: 15px; }
+.mdiv { align-self: stretch; width: 0; border-left: 2px dashed var(--dash); margin: 26px 2px 0; }
+
+/* the empty block: the only orange cube, nobody has mined it yet */
+.target { display: flex; align-items: flex-end; gap: 22px; }
+.arrow { font: 900 34px/1 var(--disp); color: var(--btc); padding-bottom: 46px; }
+.bk { --d: 22px; position: relative; width: var(--bw, 176px); height: var(--bh, 128px); display: flex; flex-direction: column; justify-content: space-between;
+  padding: 14px 16px; border: 3px dashed var(--btc); background: rgba(247,147,26,.07);
+  box-shadow: 0 0 60px 6px rgba(247,147,26,.28), inset 0 0 40px rgba(247,147,26,.12); }
+.bk::before { content: ''; position: absolute; left: -3px; top: calc(var(--d) * -1 - 3px); width: calc(100% + 6px); height: var(--d);
+  border: 3px dashed var(--btc); border-bottom: 0; transform: skewX(-45deg); transform-origin: bottom left; background: rgba(247,147,26,.14); }
+.bk::after { content: ''; position: absolute; left: calc(100% + 3px); top: -3px; width: var(--d); height: calc(100% + 6px);
+  border: 3px dashed var(--btc); border-left: 0; transform: skewY(-45deg); transform-origin: top left; background: rgba(247,147,26,.05); }
+.bk .l { font: 700 13px/1 var(--mono); color: var(--btc-hi); }
+.bk .h { font: 900 28px/1 var(--disp); color: var(--ink); white-space: nowrap; }
+.bk .q { font: 900 46px/1 var(--disp); color: var(--btc); }
+.bkcap { display: flex; flex-direction: column; gap: 8px; padding-bottom: 6px; width: 200px; padding-left: 14px; }
+.bkcap b { font: 800 19px/1.2 var(--disp); color: var(--ink); }
+.bkcap span { font: 500 14px/1.35 var(--mono); color: var(--ink-2); }
+
+/* ---------- CTA + footnote ---------- */
+.ctabox { display: flex; flex-direction: column; align-items: flex-end; gap: 14px; padding-bottom: 6px; }
+.ctabox .cta { --cta: 22px; }
+.url { font: 700 18px/1 var(--mono); color: var(--ink); white-space: nowrap; }
+.url b { color: var(--btc); }
+.fine { font: 500 12px/1.4 var(--mono); color: var(--ink-3); text-align: right; max-width: 380px; }
+
+.foot { grid-area: foot; display: flex; align-items: center; justify-content: space-between; gap: 32px; border-top: 1px solid var(--line); }
+.foot .fine { text-align: left; max-width: 500px; font-size: 13px; }
+.foot .ctabox { padding: 0; }
+.foot .ctabox .cta { --cta: 24px; }
+.foot .url { font-size: 22px; }
+
+/* ---------- feed format ---------- */
+.f-feed .hero { --jack: 136px; --unit: 50px; --unit-s: 30px; --lead: 19px; --paid: 38px; }
+.f-feed .kick { display: none; } .f-feed .tile .art { aspect-ratio: 2.6 / 1; } .f-feed .tile .tx { padding: 8px 12px 10px; gap: 5px; } .f-feed .ghead { margin-bottom: 12px; }
+.f-feed .lead { margin-top: 14px; max-width: none; } .f-feed .bkcap { width: 170px; padding-left: 4px; } .f-feed .bkcap b { font-size: 17px; } .f-feed .bk { --bw: 160px; --bh: 116px; } .f-feed .target { gap: 14px; } .f-feed .paid { margin-top: 18px; padding: 12px 20px; }
+
+.f-feed .tiles { gap: 16px; }
+.f-feed .tile .nm { font-size: 17px; }
+.f-feed .tile .md { font-size: 13.5px; }
+.f-feed .games { --sats: 29px; }
+.f-feed .ghead b { font-size: 26px; }
+.f-feed .ghead span { font-size: 15px; }
+.f-feed .pool { --cw: 96px; --gap: 16px; align-self: end; }
+.f-feed .strip { padding-right: 16px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+/*
+ * FACTS, read 2026-12-06. Change a number only after reading its source again.
+ *  - paid:  prod DB, tournament_payouts with status `paid`: 11 payouts, sum(amount_sats) 520 458,
+ *           9 distinct players, 5 distinct tournaments. `forwarded` (25 541 sats passed on to the
+ *           reserve) and `failed` (6 930) are not counted.
+ *  - season: https://esports.einundzwanzig.space/mining: "Genesis Block 0 20 Nov, 12:55",
+ *           "Mined 0 0.0 % of 2,100,000", "Left to mine 2,100,000", "No block yet. The first fair rated
+ *           win mines block 1.", "Era 1 of 6", the per-mode rewards below, "Rated play needs trust rank
+ *           50 and an opponent who adds you back", paid once after the season review.
+ *  - mining games: the page's "Mine blocks now" list (Hyperbitcoinization, Chess, Blockli, Blockspace,
+ *           Nine Men's Morris, Checkers, Go); "Mine no block": the other seven of the 14 games.
+ *  - mempool: https://esports.einundzwanzig.space/matches, Season chain, 2026-12-06 13:20: five done
+ *           (#281 Go 13×13 1–0, #295 Blockspace 0–1, #290 Blockspace 0–1, #291 Morris 1–0,
+ *           #299 Blockspace 0–1, all daily, none mined a block) and the running #294 Go 9×9 move 19,
+ *           #304 Morris move 10, #285 Go 19×19 move 74.
+ *  - free to play: the league never charges players (no entry fees).
+ */
+const Q = new URLSearchParams(location.search);
+const F = Q.get('f') || 'x', L = Q.get('lang') || 'de';
+const IMG = '../../../../public/images/games/';
+const n = (v) => v.toLocaleString(L === 'de' ? 'de-DE' : 'en-US');
+
+const T = {
+  de: {
+    live: 'Season 1 · live seit 20. Nov',
+    kick: 'Season 1 · Block 0 · 20.11.2026',
+    unit: 'Sats', unitS: 'liegen auf der Straße.',
+    lead: 'Block 0 steht seit dem 20. November. <em>Noch kein einziger Gewinner.</em> Block 1 gehört dem ersten fairen gewerteten Sieg.',
+    paidLab: 'SCHON AUSGEZAHLT', paidSub: 'an 9 Plebs aus 5 Turnieren, per Lightning',
+    gHead: 'Das bringt dir ein Sieg', gSub: 'sats pro Sieg · Era 1 von 6, halbiert sich beim Schürfen',
+    upTo: 'bis', perWin: '/ Sieg',
+    more: '+ 7 weitere', moreSub: 'Turniere & Wochen-Boards, 14 Spiele insgesamt',
+    pool: 'Mempool', poolSub: 'Stand 6. Dez · noch kein Block',
+    daily: 'Daily', move: 'Zug', bkL: 'Season-Chain', bkCapB: 'Wartet auf deinen Sieg.', bkCap: 'Der Erste schürft ihn.',
+    cta: 'Spielen & schürfen', fine: 'Gewertet: Trust-Rang 50 und ein Gegner, der dich zurück listet. Auszahlung nach der Season-Prüfung. Spielen kostet nichts.',
+    modes: { live: 'Live', corr: 'Fern', blitz: 'Blitz', rapid: 'Rapid', daily: 'Daily' },
+    names: { chess: 'Schach', morris: 'Mühle', checkers: 'Dame' },
+  },
+  en: {
+    live: 'Season 1 · live since Nov 20',
+    kick: 'Season 1 · Block 0 · 2026-11-20',
+    unit: 'Sats', unitS: 'up for grabs.',
+    lead: 'Block 0 has stood since November 20. <em>Not a single winner yet.</em> Block 1 goes to the first fair rated win.',
+    paidLab: 'ALREADY PAID OUT', paidSub: 'to 9 plebs from 5 tournaments, over Lightning',
+    gHead: 'What a win pays you', gSub: 'sats per win · era 1 of 6, halves as each share is mined',
+    upTo: 'up to', perWin: '/ win',
+    more: '+ 7 more', moreSub: 'Tournaments & weekly boards, 14 games in all',
+    pool: 'Mempool', poolSub: 'Dec 6 · no block yet',
+    daily: 'Daily', move: 'move', bkL: 'Season chain', bkCapB: 'Waiting for your win.', bkCap: 'The first one mines it.',
+    cta: 'Play & mine', fine: 'Rated: trust rank 50 and an opponent who adds you back. Paid after the season review. Free to play.',
+    modes: { live: 'Live', corr: 'Corr.', blitz: 'Blitz', rapid: 'Rapid', daily: 'Daily' },
+    names: { chess: 'Chess', morris: "Nine Men's Morris", checkers: 'Checkers' },
+  },
+}[L];
+
+/* sats per winner in era 1, from /mining */
+const BRT = [['blitz', 2100], ['rapid', 3150], ['corr', 4200]];
+const GAMES = [
+  { id: 'hyper', name: 'Hyperbitcoinization', img: 'hyperbitcoinization-1280.jpg', top: 2100, flat: true, modes: [['live', 2100], ['corr', 2100]] },
+  { id: 'chess', name: T.names.chess, img: 'chess-1280.jpg', top: 4200, modes: [['blitz', 2100], ['rapid', 3150], ['daily', 4200]] },
+  { id: 'blockli', name: 'Blockli', img: 'blockli-1280.jpg', top: 4200, modes: BRT },
+  { id: 'blockspace', name: 'Blockspace', img: L === 'de' ? 'blockspace-de-1280.jpg' : 'blockspace-1280.jpg', top: 4200, modes: BRT },
+  { id: 'go', name: 'Go', img: 'go-1280.jpg', top: 4200, modes: BRT },
+  { id: 'morris', name: T.names.morris, img: 'nine-mens-morris-1280.jpg', top: 4200, flat: true, modes: [['corr', 4200]] },
+  { id: 'checkers', name: T.names.checkers, img: 'checkers-1280.jpg', top: 4200, flat: true, modes: [['corr', 4200]] },
+];
+const MORE = ['proof-of-pong-1280.jpg', 'blockfill-1280.jpg', 'rocket-league-382.jpg', 'ea-sports-fc-27-1280.jpg', 'age-of-empires-2-800.jpg', 'tmnf-1280.jpg'];
+
+const modeLine = (g) => g.modes.map(([m, s]) => `${T.modes[m]} ${n(s)}`).join(' · ');
+const tile = (g) => `
+  <div class="tile" data-probe="tile">
+    <div class="art" style="background-image:url('${IMG}${g.img}')"></div>
+    <div class="tx">
+      <span class="nm">${g.name}</span>
+      <span class="sats">${g.flat ? '' : `<small>${T.upTo}</small>`}${n(g.top)}<i>sats</i></span>
+      <span class="md">${modeLine(g)}</span>
+    </div>
+  </div>`;
+const moreTile = `
+  <div class="tile more" data-probe="tile">
+    <div class="mosaic">${MORE.map((f) => `<span style="background-image:url('${IMG}${f}')"></span>`).join('')}</div>
+    <div class="tx"><span class="nm">${T.more}</span><span class="md">${T.moreSub}</span></div>
+  </div>`;
+
+const CUBES = [
+  { g: 'other', num: '#281', name: 'Go 13×13', r: '1–0' },
+  { g: 'other', num: '#295', name: 'Blockspace', r: '0–1' },
+  { g: 'other', num: '#290', name: 'Blockspace', r: '0–1' },
+  { g: 'morris', num: '#291', name: L === 'de' ? 'Mühle' : 'Morris', r: '1–0' },
+  { g: 'other', num: '#299', name: 'Blockspace', r: '0–1' },
+];
+const RUN = [
+  { g: 'other', num: '#294', name: 'Go 9×9', mv: 19, lvl: 40 },
+  { g: 'morris', num: '#304', name: L === 'de' ? 'Mühle' : 'Morris', mv: 10, lvl: 30 },
+  { g: 'other', num: '#285', name: 'Go 19×19', mv: 74, lvl: 75 },
+];
+const nFin = F === 'x' ? 4 : 3, nRun = 2;
+const fin = CUBES.slice(-nFin).map((c) => `<div class="mcol"><span class="num">${c.num}</span><div class="mc fin g-${c.g}"><span class="g">${c.name}</span><span class="r">${c.r}</span><span class="m">${T.daily}</span></div></div>`).join('');
+const run = RUN.slice(0, nRun).map((c) => `<div class="mcol"><span class="num">${c.num}</span><div class="mc run g-${c.g}" style="--lvl:${c.lvl}%"><i class="fill"></i><span class="g">${c.name}</span><span class="r">${T.move} ${c.mv}</span><span class="m">${T.daily}</span></div></div>`).join('');
+const strip = `<div class="strip" data-probe="strip">${fin}<span class="mdiv"></span>${run}</div>`;
+const target = `<div class="target" data-probe="target"><span class="arrow">→</span>
+  <div class="bk"><span class="l">${T.bkL}</span><span class="h">Block 1</span><span class="q">?</span></div>
+  ${F === 'x' ? '' : ''}</div>`;
+const bkcap = `<div class="bkcap" data-probe="bkcap"><b>${T.bkCapB}</b><span>${T.bkCap}</span></div>`;
+const ctabox = `<div class="ctabox" data-probe="cta"><span class="cta">${T.cta} <b>→</b></span><span class="url">esports.<b>einundzwanzig</b>.space</span>${F === 'x' ? `<span class="fine">${T.fine}</span>` : ''}</div>`;
+
+const bolt = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2 4 14h6.5L9.5 22 20 9.5h-6.6L13.5 2z"/></svg>';
+
+document.getElementById('root').innerHTML = `
+<div class="poster f-${F} scan" id="poster">
+  <div class="glow"></div><div class="grid"></div>
+  <div class="frame">
+    <header class="head" data-probe="head">
+      <span class="logo"><span class="mark">21</span>TWENTY ONE<small>esports</small></span>
+      <span class="live"><i></i>${T.live}</span>
+    </header>
+    <section class="hero" data-probe="hero">
+      <span class="kick">${T.kick}</span>
+      <span class="jack" id="jack">${n(2100000)}</span>
+      <span class="jack-unit"><b>${T.unit}</b><span>${T.unitS}</span></span>
+      <p class="lead">${T.lead}</p>
+      <div class="paid" data-probe="paid">
+        <span class="bolt">${bolt}</span>
+        <span class="lab">${T.paidLab}</span>
+        <span class="val">${n(520458)}<small>sats</small></span>
+        <span class="sub">${T.paidSub}</span>
+      </div>
+    </section>
+    <section class="games" data-probe="games">
+      <div class="ghead"><b>${T.gHead}</b><span>${T.gSub}</span></div>
+      <div class="tiles">${GAMES.map(tile).join('')}${moreTile}</div>
+    </section>
+    <section class="pool" data-probe="pool">
+      <div class="phead"><b>${T.pool}</b><span>${T.poolSub}</span></div>
+      ${F === 'x' ? `${strip}<div style="display:flex;align-items:flex-end;gap:22px">${target}${bkcap}</div>${ctabox}`
+                  : `<div style="display:flex;align-items:flex-end">${strip}${target}</div>${bkcap}`}
+    </section>
+    ${F === 'feed' ? `<footer class="foot" data-probe="foot"><span class="fine">${T.fine}</span>${ctabox}</footer>` : ''}
+  </div>
+</div>`;
+
+/* fit the jackpot figure to its column (it is the loudest thing, but never wider than the hero) */
+document.fonts.ready.then(() => {
+  const jack = document.getElementById('jack'), hero = jack.parentElement;
+  let size = parseFloat(getComputedStyle(jack).fontSize);
+  while (jack.scrollWidth > hero.clientWidth && size > 40) { size -= 2; jack.style.fontSize = size + 'px'; }
+  for (const nm of document.querySelectorAll('.tile .nm')) { let s = parseFloat(getComputedStyle(nm).fontSize); while (nm.scrollWidth > nm.clientWidth && s > 10) { s -= .5; nm.style.fontSize = s + 'px'; } }
+  document.body.dataset.ready = '1';
+});
+</script>
+</body>
+</html>

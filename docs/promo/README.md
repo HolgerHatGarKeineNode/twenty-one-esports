@@ -130,6 +130,14 @@ tree draws the old placeholder), the How to join card in the app's words and Nad
 A01-Race. No player and no player's time. **The track is the one `config/esports.php` lists (A01-Race);
 when a second track is added, check which one runs before posting and re-render.**
 
+**Season 1 hype poster** (`hype`, added 2026-12-06): its own template `src/posters/hype.html`, rendered by
+`node docs/promo/src/render-hype.mjs` to `posters/x/hype-x-<lang>.png` (1600×900) and
+`posters/feed/hype-feed-<lang>.png` (1080×1350). Shows the tournament prizes paid so far, the 2,100,000 sats
+of Season 1 still unmined, Block 0 without a winner, what a win pays per mining game (era 1) and a mempool
+snapshot. **Every figure is a snapshot of 2026-12-06** (sources in the `FACTS` comment of the template):
+re-read prod's paid payouts, /mining and /matches and update the template before posting it again.
+The render fails on any console/page error, failed request, part outside the poster, overlap or clipped text.
+
 **Pseudonymous copy (user, 2026-10-01):** no "face" / "Gesicht" anywhere in the copy; players
 are their avatar and their name.
 
