@@ -76,6 +76,7 @@ function seoSkipReason(RouteDefinition $route): ?string
         $name === 'tournaments.bracket-data' => 'JSON for the 3D bracket view, not a page',
         $name === 'players.card' => 'HTML fragment of the player popover, not a page',
         $name === 'invites.create' => 'the invite picker: an action page; what gets shared is the invite link with its own card',
+        $name === 'mining.invite' => 'the Nostr opponent invite landing: noindex and per inviter; the note that links it carries the mining card',
         $name === 'stacker.replay' => 'a replay is access-checked per run (its player, admins, a finished week\'s first ten): noindex',
         $name === 'stacker.moment' => 'a player\'s Blockfill moment: its og:image is its share card (BlockfillShareTest)',
         $name === 'search' => 'search results per query: noindex by design (SearchController), no preview',

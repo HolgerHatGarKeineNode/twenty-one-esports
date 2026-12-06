@@ -224,8 +224,10 @@ name. They apply to every attestation with a `created_at` at or after the `effec
 change that carries them: a `moves` row with a game (rule 2) or a third value on `subtree` (rule 7). An event
 without them is read as it was signed: one `moves` for every game, and a same-subtree pair never mines. So no block
 attested before such a change moves, and a season's existing events stay valid. A validator that does not know
-revision 9.30 MUST reject a chain whose genesis or change carries a `moves` row with three values or a `subtree` row
-with two, rather than read the first `moves` row alone or drop the third value.
+revision 9.30 MUST reject a chain whose genesis or change carries a `moves` tag with two values after the tag name
+(`["moves", "<game>", "<n>"]`) or a `subtree` tag with two values after the tag name (`["subtree", "<percent>",
+"<pair limit>"]`), rather than read the first `moves` row alone or drop the pair limit. Counted the same way, the
+older forms `["moves", "<n>"]` and `["subtree", "<percent>"]` carry one value and stay valid.
 
 ### Changelog of revision 9.30 (2026-12-06)
 
@@ -7677,7 +7679,7 @@ record, and its post no `q`.
 
 - **Revision 9.30 (moves per game, rule 7 once a season) prints no signed example.** The app's tests check the
   tags, the rules and that events without the new forms read as before; no relay round-trip was made, and the tag
-  forms (`moves` with three values, `subtree` with three) were not checked against the NIP repository for
+  forms (`moves` and `subtree`, each with two values after the tag name) were not checked against the NIP repository for
   collisions.
 
 - **Revision 9.28 (Go team matches) prints no example.** Its events are a Blockli team match's with the Go size in the
