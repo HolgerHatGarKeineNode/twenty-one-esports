@@ -14,7 +14,6 @@ use App\Support\Nostr\NostrKeys;
 use App\Support\PageMeta;
 use App\Support\Rating\Ratings;
 use App\Support\SeasonChain\RatedTrustGate;
-use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;

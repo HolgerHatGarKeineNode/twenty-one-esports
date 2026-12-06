@@ -9,7 +9,6 @@ use App\Support\Chess\DailyChallenges;
 use App\Support\Chess\RatedChess;
 use App\Support\Nostr\NostrKeys;
 use App\Support\SeasonChain\Opponents;
-use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;

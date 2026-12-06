@@ -35,7 +35,6 @@ use App\Support\Nostr\RejectedEvent;
 use App\Support\Nostr\SignedEventGate;
 use App\Support\Rating\RankTiers;
 use App\Support\SeasonChain\OpponentLists;
-use App\Support\SeasonChain\Opponents;
 use App\Support\SeasonChain\Seasons;
 use App\Support\Stacker\BlockfillMoments;
 use App\Support\Stacker\BlockfillWeeks;

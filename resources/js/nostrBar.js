@@ -20,7 +20,7 @@ import { ensureSigner } from './nostrSign.js';
 import { FollowRefused, follow, followPreview, readFollowList } from './follow.js';
 import { signerMessage } from './signing.js';
 
-export function nostrBar({ me = null, follow: target = null, dm = null, relays = [], labels = {} } = {}) {
+export function nostrBar({ me = null, follow: target = null, dm = null, relays = [], labels = {}, loadDirectMessage = () => import('./directMessage.js') } = {}) {
     return {
         panel: null,
         copied: '',
@@ -35,6 +35,8 @@ export function nostrBar({ me = null, follow: target = null, dm = null, relays =
         dmError: '',
         dmConfirm: '',
         dmTo: dm,
+        // counts dialog openings: a send that returns after another recipient's dialog opened leaves that dialog alone
+        dmRun: 0,
         dmName: '',
 
         toggle(name) {
@@ -49,6 +51,7 @@ export function nostrBar({ me = null, follow: target = null, dm = null, relays =
 
         /** The DM panel for `pubkey`, the textarea holding `text` (editable before it is sent). */
         openDm({ pubkey = null, name = '', text = '' } = {}) {
+            this.dmRun += 1;
             this.dmTo = pubkey;
             this.dmName = name;
             this.dmText = text;
@@ -143,24 +146,31 @@ export function nostrBar({ me = null, follow: target = null, dm = null, relays =
          */
         async sendDm(allowNip04 = false) {
             const recipient = this.dmTo;
-            if (!me || !recipient || this.dmStep === 'sending' || this.dmText.trim() === '') return;
+            const content = this.dmText;
+            if (!me || !recipient || this.dmStep === 'sending' || content.trim() === '') return;
+            const run = this.dmRun;
+            // Once another dialog opened, this send's outcome belongs to nobody on screen.
+            const current = () => this.dmRun === run;
             this.dmStep = 'sending';
             this.dmError = '';
             this.dmConfirm = '';
             try {
                 if (!(await ensureSigner())) {
+                    if (!current()) return;
                     this.dmError = labels.signer?.noSigner ?? this.label('failed');
                     this.dmStep = 'idle';
 
                     return;
                 }
-                const { DirectMessageRefused, sendDirectMessage } = await import('./directMessage.js');
+                const { DirectMessageRefused, sendDirectMessage } = await loadDirectMessage();
                 try {
-                    const result = await sendDirectMessage({ sender: me, recipient, content: this.dmText, signer: window.nostr, relays, allowNip04 });
+                    const result = await sendDirectMessage({ sender: me, recipient, content, signer: window.nostr, relays, allowNip04 });
+                    if (!current()) return;
                     this.dmFormat = result.format;
                     this.dmStep = result.delivered > 0 ? 'sent' : 'unsent';
                     if (result.delivered > 0) this.dmText = '';
                 } catch (error) {
+                    if (!current()) return;
                     if (error instanceof DirectMessageRefused && error.code === 'confirm_nip04') {
                         this.dmConfirm = error.reason;
                         this.dmStep = 'confirm';
@@ -177,6 +187,7 @@ export function nostrBar({ me = null, follow: target = null, dm = null, relays =
                 }
             } catch (error) {
                 console.warn('[nostr bar] sending the message failed:', error);
+                if (!current()) return;
                 this.dmError = signerMessage(labels.signer ?? {}, error);
                 this.dmStep = 'idle';
             }
