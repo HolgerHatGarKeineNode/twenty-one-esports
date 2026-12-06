@@ -13,8 +13,8 @@ use Livewire\Component;
 
 /*
  * The landing of a Nostr opponent invite (plan "Season 1 matchmaking wizard", P5): the note a player posts from the
- * wizard ("Add me as an opponent, then we mine Season 1 together", SharePosts types `opponent-invite` and
- * `opponent-nudge`) links here. A signed-in reader adds the inviter as an opponent with one tap (the existing
+ * wizard ("Add me as an opponent, then we mine Season 1 together", SharePosts type `opponent-invite`; the nudge of one
+ * player is a private message since 2026-12-06) links here. A signed-in reader adds the inviter as an opponent with one tap (the existing
  * livewire:opponent-button, signed in the browser) and goes on into the wizard with the inviter preselected
  * (/mining?opponent=<npub>). A guest logs in right here first and comes back to this page (url.intended,
  * NostrLoginController). The inviter's own view says the link is theirs.

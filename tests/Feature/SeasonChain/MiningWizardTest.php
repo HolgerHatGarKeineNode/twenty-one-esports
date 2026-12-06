@@ -11,7 +11,10 @@
 use App\Enums\ClanRole;
 use App\Games\Blockli;
 use App\Games\GameRegistry;
+use App\Models\BoardChallenge;
 use App\Models\BoardGame;
+use App\Models\ChessChallenge;
+use App\Models\ChessInvite;
 use App\Models\Clan;
 use App\Models\ClanMember;
 use App\Models\FairPlayBar;
@@ -147,7 +150,9 @@ test('the wizard: a player below the minimum sees one rank meter, the one way up
         ->assertSee('data-state="not-trusted"', false)->assertSee('data-empty="not-trusted"', false)
         ->assertSee('data-test="wizard-rank-meter" data-rank="40"', false)->assertSee('10 more to Trusted')
         ->assertSee('A member or a Trusted player lists you as an opponent')->assertDontSee('A member lists you')
-        ->assertSee(route('settings.opponents').'#trust', false)
+        // How trust rises opens in place: a disclosure, never a link to the settings page.
+        ->assertSee('data-test="wizard-how-trust"', false)->assertSee('A member who knows you adds you as an opponent.')
+        ->assertDontSee(route('settings.opponents').'#trust', false)
         ->assertDontSee('data-test="wizard-path"', false)->assertDontSee('data-test="wizard-path-phone"', false)
         ->assertDontSee('data-test="wizard-games"', false)->assertDontSee('data-test="wizard-game"', false)
         ->getContent();
@@ -333,11 +338,12 @@ test('the wizard: a board opponent on the site leads into the rated queue, one w
     miningWizardSeason();
     [$ana, $ben] = [miningWizardPlayer('ana'), miningWizardPlayer('ben')];
     miningWizardMutual($ana, $ben);
-    $challenge = e(route('board.correspondence', [Blockli::SLUG, 'to' => $ben[0]->npub]));
+    $challenge = 'wire:click="challenge(\''.$ben[0]->npub.'\')"';
 
-    // Not on the site (no page of his visible within 75 s): the queue would pair a stranger, so the start challenges him.
+    // Not on the site (no page of his visible within 75 s): the queue would pair a stranger, so the start challenges him, in place.
     $html = miningWizardOpen($ana[0])
         ->assertSee('data-target="correspondence"', false)->assertSee($challenge, false)
+        ->assertDontSee(route('board.correspondence', [Blockli::SLUG, 'to' => $ben[0]->npub]), false)
         ->assertSee('Challenge to correspondence')->assertSee('ben is not online right now.')
         ->assertSee('data-test="wizard-start-queue"', false)->assertSee(route('board.lobby', Blockli::SLUG), false)
         ->assertSee('data-online="false"', false)->assertDontSee('data-test="wizard-opponent-online"', false)
@@ -356,7 +362,7 @@ test('the wizard: a board opponent on the site leads into the rated queue, one w
     // Correspondence chosen: the challenge, the short verb (the name stands in the opponent row).
     miningWizardOpen($ana[0], ['game' => Blockli::SLUG, 'mode' => BoardGame::CORRESPONDENCE])
         ->assertSee('data-target="challenge"', false)->assertSee($challenge, false)
-        ->assertSee('>Challenge</a>', false)->assertDontSee('Challenge ben');
+        ->assertSee('>Challenge</button>', false)->assertDontSee('Challenge ben');
 
     Livewire::actingAs($ana[0])->test('pages::mining')->call('pickGame', Blockli::SLUG)->call('pickMode', 'blitz')->call('$refresh')->assertOk();
 })->skip(fn () => ! array_key_exists(BoardGame::CORRESPONDENCE, app(GameRegistry::class)->find(Blockli::SLUG)->modes()), 'Blockli has no correspondence mode');
@@ -386,7 +392,7 @@ test('the wizard: chess starts the rated challenge to the chosen opponent, live 
 
     $html = miningWizardOpen($ana[0], ['game' => 'chess', 'mode' => $mode])
         ->assertSee('data-target="challenge"', false)
-        ->assertSee(e(route('chess.challenge', ['to' => $ben[0]->npub, 'mode' => $mode, 'rated' => 1])), false)
+        ->assertSee('wire:click="challenge(\''.$ben[0]->npub.'\')"', false)->assertDontSee('chess/challenge')
         ->assertSee('data-test="wizard-chess-challenge-slot" data-ready="true"', false)
         ->getContent();
 
@@ -394,13 +400,13 @@ test('the wizard: chess starts the rated challenge to the chosen opponent, live 
     // start keeps the short verb, the name stands next to it (finding 2).
     $other = miningWizardCard($html, $cleo[0]);
     expect(substr_count($html, 'data-test="wizard-card-start"'))->toBe(1)
-        ->and($other['html'])->toContain('data-test="wizard-card-pick"')->not->toContain('chess/challenge')
+        ->and($other['html'])->toContain('data-test="wizard-card-pick"')->not->toContain('challenge(')
         ->and($html)->toMatch('/data-test="wizard-start-button-phone">Challenge</')
         ->and($html)->toMatch('/data-test="wizard-start-button" data-target="challenge">Challenge</');
 
     // Picking the long name moves the challenge to him, with the same short label.
     miningWizardOpen($ana[0], ['game' => 'chess', 'mode' => $mode, 'opponent' => $cleo[0]->npub])
-        ->assertSee(e(route('chess.challenge', ['to' => $cleo[0]->npub, 'mode' => $mode, 'rated' => 1])), false)
+        ->assertSee('wire:click="challenge(\''.$cleo[0]->npub.'\')"', false)
         ->assertDontSee('Challenge Satoshis');
 })->with(['blitz', 'correspondence']);
 
@@ -520,7 +526,7 @@ test('the wizard: the chain page /mining/chain survives a roundtrip, and a legac
     expect(route('mining.chain'))->toEndWith('/mining/chain');
 });
 
-test('the wizard (P5): "waiting for :name" nudges that player on Nostr, and an invited opponent stays chosen through game and mode', function () {
+test('the wizard (P5): "waiting for :name" nudges that player by DM, never in a public note, and an invited opponent stays chosen through game and mode', function () {
     miningWizardSeason();
     [$ana, $ben] = [miningWizardPlayer('ana', 80, ['root-a', 100]), miningWizardPlayer('ben', 80, ['root-b', 100])];
     miningWizardAdds($ana, $ben);
@@ -530,7 +536,9 @@ test('the wizard (P5): "waiting for :name" nudges that player on Nostr, and an i
     // Without a pick the invite stands in for the start: once in the start card, once in the phone bar (lg:hidden); the list's "Invite more opponents" waits for a pick.
     expect(substr_count($html, 'data-type="opponent-invite"'))->toBe(2)->and($html)->toContain('data-test="wizard-invite-phone"')->not->toContain('data-test="wizard-invite-more"');
     expect($card['action'])->toBe('nudge')
-        ->and($card['html'])->toContain('data-test="wizard-nudge"')->toContain('data-type="opponent-nudge"')
+        // The nudge is the message dialog's draft (a private DM), labelled as the nudge; no public note mentions him.
+        ->and($card['html'])->toContain('data-way-out="nudge"')->toContain('Nudge by DM')->toContain('aria-label="Nudge ben by DM"')
+        ->not->toContain('data-type="opponent-nudge"')->not->toContain('data-test="wizard-nudge"')->not->toContain('Message on Nostr')
         ->not->toContain(route('invites.create'));
 
     // The invite landing leads here with the inviter preselected; picking the game and the mode keeps him.
@@ -614,7 +622,9 @@ test('the wizard: a fitting opponent, a same-clan one and the one who asked you 
         ->and(miningWizardDraft($asked))->toBeNull()
         // One add per card: "asked you" has it as its way out, not twice.
         ->and(substr_count($asked['html'], 'data-test="opponent-add"'))->toBe(1)
-        ->and($waiting['html'])->toContain('data-test="wizard-nudge"')->not->toContain('data-test="opponent-add"')
+        // The DM is the waiting card's one way out: once, labelled as the nudge.
+        ->and(substr_count($waiting['html'], 'data-test="wizard-dm"'))->toBe(1)
+        ->and($waiting['html'])->toContain('data-way-out="nudge"')->not->toContain('data-test="opponent-add"')
         ->and(miningWizardDraft($waiting))->toBe("Hi eve, I want to mine Season 1 with you on TWENTY ONE Esports. This is what it still needs from you:\n\n"
             .'Add me as an opponent: '.route('mining.invite', $ana[0]->npub));
 });
@@ -624,4 +634,109 @@ test('the wizard: a guest gets no message button and no message dialog', functio
 
     $this->get(route('mining', ['game' => Blockli::SLUG, 'mode' => 'blitz']))->assertOk()
         ->assertDontSee('data-test="wizard-dm"', false)->assertDontSee('data-test="wizard-dm-dialog"', false);
+});
+
+test('the wizard: "Challenge" sends the rated chess challenge one move a day in place, stays on /mining and says it was sent', function () {
+    miningWizardSeason();
+    [$ana, $ben] = [miningWizardPlayer('ana', 80, ['root-a', 100]), miningWizardPlayer('ben', 80, ['root-b', 100])];
+    miningWizardMutual($ana, $ben);
+
+    $wizard = Livewire::actingAs($ana[0])->withQueryParams(['game' => 'chess', 'mode' => 'correspondence'])->test('pages::mining')
+        ->call('challenge', $ben[0]->npub)
+        ->assertNoRedirect()->assertSet('challengeError', '')
+        ->assertSee('data-test="wizard-sent" data-kind="daily"', false)
+        ->assertSee('Challenge sent to ben · 48 h to accept')->assertSee(route('me.correspondence'), false)
+        ->assertDontSee('data-test="wizard-start-button"', false);
+
+    $challenge = ChessChallenge::query()->sole();
+    expect([$challenge->challenger_id, $challenge->challenged_id, $challenge->rated, $challenge->color, (string) $challenge->message])->toBe([$ana[0]->id, $ben[0]->id, true, 'random', '']);
+
+    // The sent state survives a round trip.
+    $wizard->call('$refresh')->assertOk()->assertSee('data-test="wizard-sent" data-kind="daily"', false);
+});
+
+test('the wizard: "Challenge" in live chess sends the rated invite in place and waits; an opponent who is not looking gets the page\'s reason and nothing is sent', function () {
+    miningWizardSeason();
+    [$ana, $ben] = [miningWizardPlayer('ana', 80, ['root-a', 100]), miningWizardPlayer('ben', 80, ['root-b', 100])];
+    miningWizardMutual($ana, $ben);
+
+    // ben is not looking for a game: ChessInvites refuses, the start card says why, nothing is created.
+    $wizard = Livewire::actingAs($ana[0])->withQueryParams(['game' => 'chess', 'mode' => 'blitz'])->test('pages::mining')
+        ->call('challenge', $ben[0]->npub)
+        ->assertNoRedirect()->assertSet('sent', null)
+        ->assertSee('data-test="wizard-challenge-error"', false)->assertSee('ben is not looking for a game right now.');
+    expect(ChessInvite::query()->count())->toBe(0);
+
+    $ben[0]->forceFill(['looking_to_play' => 'chess/blitz'])->save();
+    $wizard->call('challenge', $ben[0]->npub)
+        ->assertNoRedirect()->assertSet('challengeError', '')
+        ->assertSee('data-test="wizard-sent" data-kind="invite"', false)->assertSee('Challenge sent to ben · open for 2 min')
+        ->assertDontSee('data-test="wizard-challenge-error"', false)
+        ->call('$refresh')->assertOk();
+
+    $invite = ChessInvite::query()->sole();
+    expect([$invite->inviter_id, $invite->invitee_id, $invite->mode, $invite->rated, $invite->chess_game_id])->toBe([$ana[0]->id, $ben[0]->id, 'blitz', true, null]);
+});
+
+test('the wizard: "Challenge to correspondence" sends the rated board challenge in place; a second one is refused inline and creates nothing', function () {
+    miningWizardSeason();
+    [$ana, $ben] = [miningWizardPlayer('ana'), miningWizardPlayer('ben')];
+    miningWizardMutual($ana, $ben);
+
+    // ben is not on the site: the blitz start is the correspondence challenge (offlineCorrespondence()).
+    $wizard = Livewire::actingAs($ana[0])->withQueryParams(['game' => Blockli::SLUG, 'mode' => 'blitz'])->test('pages::mining')
+        ->assertSee('data-test="wizard-card-start"', false)
+        ->call('challenge', $ben[0]->npub)
+        ->assertNoRedirect()->assertSet('challengeError', '')
+        ->assertSee('data-test="wizard-sent" data-kind="board"', false)->assertSee('data-test="wizard-card-sent"', false)
+        ->assertSee(route('board.correspondence', Blockli::SLUG), false)
+        ->assertDontSee('data-test="wizard-card-start"', false);
+
+    $challenge = BoardChallenge::query()->sole();
+    expect([$challenge->challenger_id, $challenge->challenged_id, $challenge->game, $challenge->rated, $challenge->color])->toBe([$ana[0]->id, $ben[0]->id, Blockli::SLUG, true, 'random']);
+
+    // A fresh wizard, the challenge still open: BoardChallenges refuses with the page's words, nothing more is created.
+    Livewire::actingAs($ana[0])->withQueryParams(['game' => Blockli::SLUG, 'mode' => BoardGame::CORRESPONDENCE])->test('pages::mining')
+        ->call('challenge', $ben[0]->npub)
+        ->assertNoRedirect()->assertSet('sent', null)
+        ->assertSee('There is already an open challenge between the two of you.')
+        ->assertSee('data-test="wizard-challenge-error"', false)
+        ->call('$refresh')->assertOk();
+    expect(BoardChallenge::query()->count())->toBe(1);
+
+    $wizard->call('$refresh')->assertOk()->assertSee('data-test="wizard-sent" data-kind="board"', false);
+})->skip(fn () => ! array_key_exists(BoardGame::CORRESPONDENCE, app(GameRegistry::class)->find(Blockli::SLUG)->modes()), 'Blockli has no correspondence mode');
+
+test('the wizard: a queue start keeps its link to the lobby and sends nothing; a player who is no fitting candidate cannot be challenged', function () {
+    miningWizardSeason();
+    [$ana, $ben, $cleo] = [miningWizardPlayer('ana'), miningWizardPlayer('ben'), miningWizardPlayer('cleo')];
+    miningWizardMutual($ana, $ben);
+    miningWizardAdds($cleo, $ana);
+    app(OnSite::class)->seen($ben[0]);
+
+    // ben is online in blitz: the start is the rated queue, a link that says so.
+    $html = miningWizardOpen($ana[0])->getContent();
+    expect($html)->toMatch('/<a href="'.preg_quote(route('board.lobby', Blockli::SLUG), '/').'" class="rv-b h-\[52px\] w-full" data-test="wizard-start-button" data-target="queue">Join the rated queue</')
+        ->and($html)->not->toContain('wire:click="challenge(');
+
+    // A queue opponent and a player who does not fit are refused, nothing is sent.
+    Livewire::actingAs($ana[0])->withQueryParams(['game' => Blockli::SLUG, 'mode' => 'blitz'])->test('pages::mining')
+        ->call('challenge', $ben[0]->npub)->assertSet('sent', null)->assertSet('challengeError', 'That did not work, please try again.')
+        ->call('challenge', $cleo[0]->npub)->assertSet('sent', null)->assertSet('challengeError', 'That did not work, please try again.');
+    expect(BoardChallenge::query()->count())->toBe(0)->and(ChessChallenge::query()->count())->toBe(0);
+});
+
+test('the wizard: the path strip\'s requests scroll to the first "asked you" card once the list stands, and lead to the settings page before', function () {
+    miningWizardSeason();
+    [$ana, $ben, $cleo] = [miningWizardPlayer('ana'), miningWizardPlayer('ben'), miningWizardPlayer('cleo')];
+    miningWizardMutual($ana, $ben);
+    miningWizardAdds($cleo, $ana);
+
+    $html = miningWizardOpen($ana[0])->assertSee('href="#wizard-requests"', false)->getContent();
+    expect(miningWizardCard($html, $cleo[0])['html'])->toContain('id="wizard-requests"')
+        ->and(substr_count($html, 'id="wizard-requests"'))->toBe(1);
+
+    // No game chosen: no cards yet, the requests are the settings page's, and the link says it leaves.
+    miningWizardOpen($ana[0], [])->assertDontSee('#wizard-requests', false)
+        ->assertSee(route('settings.opponents').'#requests', false)->assertSee('See the requests in Settings');
 });

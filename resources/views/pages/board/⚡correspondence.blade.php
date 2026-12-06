@@ -347,22 +347,7 @@ new #[Layout('layouts::app')] class extends Component {
         try {
             $action($user);
         } catch (BoardRuleViolation $violation) {
-            $this->error = match ($violation->reason) {
-                'challenge_self' => __('You cannot challenge yourself.'),
-                'challenge_open' => __('There is already an open challenge between the two of you.'),
-                'cup_match_first' => __('Your cup match comes first.'),
-                'opponent_in_cup' => $violation->getMessage(),
-                // A locked chess team match reserves its players the same way (plan "Schach Rapid und Clan").
-                'team_match_first' => __('Your clan match comes first.'),
-                'opponent_in_team_match' => $violation->getMessage(),
-                'challenge_closed' => __('That challenge is no longer open.'),
-                'challenge_limit' => __('You sent as many challenges as a day allows. Try again in :time.', [
-                    'time' => $this->opponent === null ? '' : now()->addSeconds(BoardChallenges::availableIn($user, $this->opponent))->diffForHumans(syntax: CarbonInterface::DIFF_ABSOLUTE),
-                ]),
-                'rated_unavailable' => str_contains($violation->getMessage(), ' ') ? $violation->getMessage() : __('Rated play is not open for this game right now.'),
-                'rated_pair' => RatedTrustGate::message($violation->getMessage()),
-                default => __('That did not work, please try again.'),
-            };
+            $this->error = $violation->challengeMessage($user, $this->opponent);
         }
 
         unset($this->incoming, $this->outgoing, $this->games, $this->ratedRefusal, $this->openWithOpponent, $this->toProblem);

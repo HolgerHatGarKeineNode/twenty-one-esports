@@ -2,6 +2,7 @@
 
 use App\Games\Blockli;
 use App\Models\Admin;
+use App\Models\ChessChallenge;
 use App\Models\NostrEvent;
 use App\Models\TrustRank;
 use App\Models\TrustRun;
@@ -300,7 +301,7 @@ const MINING_WIZARD_P5_READ = <<<'JS'
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         wide: [...document.querySelectorAll(scope + ' .rv-card, ' + scope + ' section')].filter((e) => e.checkVisibility() && e.scrollWidth - e.clientWidth > 0).map((e) => (e.dataset.test || e.tagName) + ' ' + e.scrollWidth + '/' + e.clientWidth),
         empty: document.querySelector('[data-test=wizard-empty]')?.dataset.empty ?? null,
-        nudge: !!document.querySelector('[data-test=wizard-nudge] [data-test=share-post]'),
+        nudge: !!document.querySelector('[data-test=wizard-dm][data-way-out=nudge]') && !document.querySelector('[data-type=opponent-nudge]'),
     };
 }
 JS;
@@ -435,6 +436,80 @@ test('a blocked opponent\'s "Message on Nostr" opens the one dialog with the dra
     }
 
     fwrite(STDERR, 'mining wizard dm: '.json_encode($reads, JSON_UNESCAPED_UNICODE).PHP_EOL);
+
+    expect($found)->toBe([]);
+});
+
+test('"Herausfordern" sends the challenge in place at 390 and 1440 in German for an admin: the URL stays /mining, the sent state shows in the first screen, quiet before and after the click', function () {
+    ['viewer' => $viewer, 'fits' => $fits] = mwBrowserLeague();
+    $path = route('mining', ['game' => 'chess', 'mode' => 'correspondence', 'opponent' => $fits->npub], false);
+    $found = [];
+    $reads = [];
+
+    foreach ([[390, 844, 'wizard-start-button-phone'], [1440, 900, 'wizard-start-button']] as [$width, $height, $button]) {
+        // Every width sends its own challenge: the one of the width before is taken back.
+        ChessChallenge::query()->delete();
+        $page = mwBrowserOpen($viewer, $path, $width, $height);
+        $page->evaluate('() => { window.__errors = []; performance.clearResourceTimings(); }');
+        $page->javaScriptErrors();
+        $before = $page->evaluate('([s]) => { const b = document.querySelector("[data-test=" + s + "]"); return { text: b?.innerText.trim(), tag: b?.tagName, href: b?.getAttribute("href") }; }', [$button]);
+        $loudLoad = mwBrowserLoud($page);
+
+        $page->locator('[data-test='.$button.']')->click();
+        BrowserWait::until($page, '() => [...document.querySelectorAll("[data-test=wizard-sent]")].some((e) => e.checkVisibility())', 10_000);
+        mwBrowserSettle($page);
+        $read = $page->evaluate(<<<'JS'
+            () => {
+                const probe = document.createElement('div');
+                probe.style.cssText = 'position:fixed;bottom:0;height:var(--tabbar-h);width:1px;visibility:hidden';
+                document.body.appendChild(probe);
+                const tabbar = Math.round(probe.getBoundingClientRect().height);
+                probe.remove();
+                const sent = [...document.querySelectorAll('[data-test=wizard-sent]')].find((e) => e.checkVisibility());
+                const box = sent.getBoundingClientRect();
+                return {
+                    url: location.pathname, lang: document.documentElement.lang, text: sent.innerText.trim().replace(/\s+/g, ' '),
+                    top: Math.round(box.top), bottom: Math.round(box.bottom), left: Math.round(box.left), right: Math.round(box.right), fold: window.innerHeight - tabbar,
+                    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                    error: !!document.querySelector('[data-test^=wizard-challenge-error]'),
+                };
+            }
+            JS);
+        $read['squeezed'] = $page->evaluate(BrowserConsole::SQUEEZED, ['[data-test=mining-wizard]']);
+        $read['spilled'] = $page->evaluate(BrowserConsole::SPILLED, ['[data-test=mining-wizard]']);
+        $read['before'] = $before;
+        $read['loud load'] = $loudLoad;
+        $read['loud click'] = mwBrowserLoud($page);
+        $read['challenges'] = ChessChallenge::query()->where('challenger_id', $viewer->id)->where('challenged_id', $fits->id)->where('rated', true)->count();
+        $reads["{$width}x{$height}"] = $read;
+
+        if (($dir = getenv('MINING_WIZARD_SHOTS')) !== false && $dir !== '') {
+            File::ensureDirectoryExists($dir);
+            $page->screenshot(false, 'mining-wizard-tmp');
+            File::move(Screenshot::path('mining-wizard-tmp'), $dir."/mining-wizard-sent-{$width}x{$height}-de-admin.png");
+        }
+
+        $problems = array_filter([
+            'before' => $before['tag'] !== 'BUTTON' || $before['text'] !== 'Herausfordern' || $before['href'] !== null ? $before : null,
+            'url' => $read['url'] !== '/mining' ? $read['url'] : null,
+            'lang' => $read['lang'] !== 'de' ? $read['lang'] : null,
+            'text' => str_contains($read['text'], 'Herausforderung an Satoshis längster Gegnername gesendet · 48 h zum Annehmen') && str_contains($read['text'], 'Deine Fernpartien') ? null : $read['text'],
+            'below fold' => $read['bottom'] > $read['fold'] || $read['top'] < 0 ? "{$read['top']}..{$read['bottom']} of {$read['fold']}" : null,
+            'right edge' => $read['right'] > $width ? $read['right'] : null,
+            'overflow' => $read['overflow'] > 0 ? $read['overflow'] : null,
+            'error' => $read['error'] ? 'error shown' : null,
+            'squeezed' => $read['squeezed'] ?: null,
+            'spilled' => $read['spilled'] ?: null,
+            'loud load' => $read['loud load'] ?: null,
+            'loud click' => $read['loud click'] ?: null,
+            'challenges' => $read['challenges'] !== 1 ? $read['challenges'] : null,
+        ]);
+        if ($problems !== []) {
+            $found["{$width}x{$height}"] = $problems;
+        }
+    }
+
+    fwrite(STDERR, 'mining wizard sent: '.json_encode($reads, JSON_UNESCAPED_UNICODE).PHP_EOL);
 
     expect($found)->toBe([]);
 });

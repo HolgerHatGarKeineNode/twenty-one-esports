@@ -101,7 +101,7 @@ final class SharePosts
     public const FORMAT = 'wide';
 
     /** The moments a share post can be about. */
-    public const TYPES = ['rank-up', 'block', 'tournament', 'wrapped', 'game', 'series', 'signup', 'blockfill', 'tmnf', 'hyper', 'hyper-table', 'pong', 'meme', 'opponent-invite', 'opponent-nudge', ...PrideShares::TYPES];
+    public const TYPES = ['rank-up', 'block', 'tournament', 'wrapped', 'game', 'series', 'signup', 'blockfill', 'tmnf', 'hyper', 'hyper-table', 'pong', 'meme', 'opponent-invite', ...PrideShares::TYPES];
 
     /** Opponents one post mentions at most: a team of five, never a whole bracket. */
     public const MAX_MENTIONS = 5;
@@ -126,7 +126,6 @@ final class SharePosts
             'hyper-table' => $this->hyperTable($user, $id),
             'pong' => $this->pong($user, $id),
             'opponent-invite' => $this->opponentInvite($user, $id),
-            'opponent-nudge' => $this->opponentNudge($user, $id),
             'meme' => app(MemeShares::class)->post($user, $id),
             // The pride pictures (plan "KI-Stimme der Liga", P4): the player card and the tale of the tape.
             'player-card', 'tape' => app(PrideShares::class)->post($user, $type, $id),
@@ -412,29 +411,6 @@ final class SharePosts
         }
 
         return $this->opponentPost('opponent-invite', $user, __('Add me as an opponent on TWENTY ONE Esports, then we mine :season together.', ['season' => BadgeCopy::season($season->slug)]));
-    }
-
-    /**
-     * The nudge of a player the viewer lists who does not list the viewer yet (the wizard's "waiting for :name"):
-     * the same invite, and the player mentioned. The moment is that player's npub.
-     */
-    private function opponentNudge(User $user, string $npub): ?SharePost
-    {
-        $season = Seasons::live();
-        $target = $npub === '' ? null : User::query()->where('npub', $npub)->whereNotNull('pubkey')->first();
-
-        if ($season === null || OpponentLists::forLeague() === null || blank($user->npub) || $target === null || $target->is($user)) {
-            return null;
-        }
-
-        $opponents = app(Opponents::class);
-
-        if (! $opponents->lists($user, $target) || $opponents->lists($target, $user)) {
-            return null;
-        }
-
-        return $this->opponentPost('opponent-nudge', $user, __('I added you as an opponent on TWENTY ONE Esports. Add me back, then we mine :season together.', ['season' => BadgeCopy::season($season->slug)]),
-            [['pubkey' => $target->pubkey, 'name' => $target->displayName()]]);
     }
 
     /** @param  list<array{pubkey: string, name: string}>  $mentions */

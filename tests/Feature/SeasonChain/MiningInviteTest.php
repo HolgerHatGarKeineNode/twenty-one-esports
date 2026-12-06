@@ -3,7 +3,7 @@
 /*
 | The Nostr opponent invite (plan "Season 1 matchmaking wizard", P5): the note a player signs from the wizard
 | ("Add me as an opponent, then we mine Season 1 together", SharePosts `opponent-invite`), its nudge of one waiting
-| player (`opponent-nudge`, the player mentioned), and the landing the note links (/mining/invite/<npub>): a signed-in
+| player (once `opponent-nudge`, a public note; a DM in the wizard since 2026-12-06), and the landing the note links (/mining/invite/<npub>): a signed-in
 | reader adds the inviter with one tap and goes on into the wizard with the inviter preselected, a guest logs in first.
 | Signed with test keys and archived for the league relays with the queue faked: nothing reaches a relay.
 */
@@ -74,26 +74,14 @@ test('the opponent invite is one kind 1 note with the landing URL, no t tag and 
     expect(fn () => app(SharePosts::class)->prepare($ana, 'opponent-invite', 'other'))->toThrow(ShareRefused::class);
 });
 
-test('the nudge mentions the one player who has not listed the viewer back, and only him', function () {
+test('a nudge is never a public note: the share type that mentioned the player is gone (the owner, 2026-12-06: a DM instead)', function () {
     openSeason();
     $ana = miningInvitePlayer('ana');
-    [$ben, $benSigner] = miningInvitePlayer('ben');
-    [$cleo] = miningInvitePlayer('cleo');
+    [$ben] = miningInvitePlayer('ben');
     miningInviteAdds($ana, $ben);
 
-    $note = app(SharePosts::class)->prepare($ana[0], 'opponent-nudge', $ben->npub);
-    $tags = collect($note['tags']);
-
-    expect($tags->where(0, 'p')->values()->all())->toBe([['p', $ben->pubkey]])
-        ->and($tags->where(0, 't')->all())->toBe([])
-        ->and(miningInviteHashtags($note['content']))->toBe([])
-        ->and($note['content'])->toContain('nostr:'.NostrKeys::hexToNpub($ben->pubkey))->not->toContain('GG')
-        ->toContain(route('mining.invite', $ana[0]->npub));
-
-    // Nobody the viewer does not list, nor a player who lists the viewer back already.
-    expect(fn () => app(SharePosts::class)->prepare($ana[0], 'opponent-nudge', $cleo->npub))->toThrow(ShareRefused::class);
-    miningInviteAdds([$ben, $benSigner], $ana[0]);
-    expect(fn () => app(SharePosts::class)->prepare($ana[0], 'opponent-nudge', $ben->npub))->toThrow(ShareRefused::class);
+    expect(SharePosts::TYPES)->not->toContain('opponent-nudge')
+        ->and(fn () => app(SharePosts::class)->prepare($ana[0], 'opponent-nudge', $ben->npub))->toThrow(ShareRefused::class);
 });
 
 test('the invite is signed with the player\'s key and archived for the league relays, nothing while no season is live', function () {

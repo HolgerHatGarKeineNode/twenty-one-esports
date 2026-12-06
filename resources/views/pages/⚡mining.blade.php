@@ -6,8 +6,13 @@ use App\Models\Clan;
 use App\Models\TrustRank;
 use App\Models\User;
 use App\Support\Badges\BadgeCopy;
+use App\Support\Board\BoardChallenges;
+use App\Support\Board\BoardRuleViolation;
 use App\Support\Board\RatedBoard;
+use App\Support\Chess\ChessInvites;
 use App\Support\Chess\ChessModes;
+use App\Support\Chess\ChessRuleViolation;
+use App\Support\Chess\DailyChallenges;
 use App\Support\Chess\RatedChess;
 use App\Support\GameNames;
 use App\Support\Hyper\HyperMining;
@@ -26,6 +31,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -35,7 +41,13 @@ use Livewire\Component;
  * MiningWizardPhone and MiningWizardStates; templates T8 + T10, rules R1, R3, R8, R12, R13, R14, R15, R16):
  * the viewer's own trust path, then game, mode and opponent, each opponent with the verdict of
  * RatedPairCheck (the consensus rules known before a match, checked now), and the start of the rated
- * match on the game's real path. The season chain that stood here moved to /mining/chain.
+ * match. The season chain that stood here moved to /mining/chain.
+ *
+ * "Herausfordern" sends in place (the owner, 2026-12-06: a start that led to another page lost the player): challenge()
+ * calls the services the challenge pages call (ChessInvites, DailyChallenges, BoardChallenges) with what the wizard
+ * decided, rated, colour random, no message, and the start card then says it was sent. Only a queue (a board game's
+ * live mode with the opponent online, rated chess closed to the viewer, Hyperbitcoinization) still leads to its lobby,
+ * labelled as the queue.
  *
  * Candidates (bounded, at most CANDIDATES): everyone the viewer lists, everyone who lists the viewer,
  * then the viewer's opponents of their latest RECENT chess and RECENT board games, in that order of
@@ -69,6 +81,18 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
     #[Url]
     public ?string $opponent = null;
 
+    /**
+     * The challenge challenge() sent: to whom, of which kind (`invite` live chess, `daily` chess one move a day, `board`
+     * a board game by correspondence) and for how long it stays open; null before one.
+     *
+     * @var array{npub: string, name: string, kind: 'invite'|'daily'|'board', game: string, open: int}|null
+     */
+    #[Locked]
+    public ?array $sent = null;
+
+    /** Why the last challenge() was refused, in the challenge pages' words; empty otherwise. */
+    public string $challengeError = '';
+
     public function rendering(\Illuminate\View\View $view): void
     {
         $view->title($this->heading());
@@ -96,7 +120,8 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
         $this->mode = count($tile['modes']) === 1 ? (string) array_key_first($tile['modes']) : null;
         // The opponent stays (P5: an invite or a player page preselects them before the game is chosen); selected()
         // takes them only when they mine in the chosen game and mode.
-        unset($this->tile, $this->chosenMode, $this->verdicts, $this->selected, $this->chessChallengeUrl);
+        $this->forgetChallenge();
+        unset($this->tile, $this->chosenMode, $this->verdicts, $this->selected, $this->chessChallengeOpen);
     }
 
     public function pickMode(string $mode): void
@@ -106,13 +131,15 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
         }
 
         $this->mode = $mode;
-        unset($this->chosenMode, $this->verdicts, $this->selected, $this->chessChallengeUrl);
+        $this->forgetChallenge();
+        unset($this->chosenMode, $this->verdicts, $this->selected, $this->chessChallengeOpen);
     }
 
     public function pickOpponent(string $npub): void
     {
         $this->opponent = $npub;
-        unset($this->selected, $this->chessChallengeUrl);
+        $this->challengeError = '';
+        unset($this->selected, $this->chessChallengeOpen);
     }
 
     /** Back to a step: the game (everything after it is chosen again) or the mode. */
@@ -124,14 +151,109 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
 
         $this->mode = null;
         $this->opponent = null;
-        unset($this->tile, $this->chosenMode, $this->verdicts, $this->selected, $this->chessChallengeUrl);
+        $this->forgetChallenge();
+        unset($this->tile, $this->chosenMode, $this->verdicts, $this->selected, $this->chessChallengeOpen);
+    }
+
+    /**
+     * "Herausfordern" in place: the rated challenge of this opponent in the chosen game and mode, sent through the service
+     * the game's challenge page sends through, colour random, no message. Only an opponent whose card starts a challenge
+     * (startsChallenge(): a mining verdict now, rated chess open to the viewer, a board game by correspondence) is
+     * challenged; the services check the pair again (rated gate, open challenge, daily limit, cup and clan match). Live
+     * chess whose opponent was searching starts the game at once and leads there; everything else stays in the wizard.
+     */
+    public function challenge(string $npub): void
+    {
+        $viewer = auth()->user();
+        abort_unless($viewer instanceof User, 403);
+
+        $this->challengeError = '';
+        $verdict = collect($this->verdicts)->first(fn (RatedPairVerdict $verdict): bool => $verdict->mines() && $verdict->opponent->npub === $npub);
+        $opponent = $verdict?->opponent;
+        $tile = $this->tile;
+
+        // The chess challenge is the selected opponent's (startsChallenge()): pick first, then challenge.
+        if ($opponent !== null && $tile['kind'] === 'chess') {
+            $this->opponent = $npub;
+            unset($this->selected, $this->chessChallengeOpen);
+        }
+
+        if ($opponent === null || ! $this->startsChallenge($opponent)) {
+            $this->challengeError = __('That did not work, please try again.');
+
+            return;
+        }
+
+        try {
+            if ($tile['kind'] === 'board') {
+                app(BoardChallenges::class)->challenge($viewer, $opponent, $tile['slug'], 'random', true, '');
+                $sent = ['kind' => 'board', 'open' => (int) config('esports.board_games.correspondence.challenge_hours')];
+            } elseif (ChessModes::isLive((string) $this->chosenMode)) {
+                $invite = app(ChessInvites::class)->invite($viewer, $opponent, (string) $this->chosenMode, true);
+
+                // The opponent was searching: the game has started already.
+                if ($invite->game !== null) {
+                    $this->redirectRoute('games.show', ['game' => $invite->game]);
+
+                    return;
+                }
+
+                $sent = ['kind' => 'invite', 'open' => (int) config('esports.chess.invite_seconds')];
+            } else {
+                app(DailyChallenges::class)->challenge($viewer, $opponent, 'random', '', true);
+                $sent = ['kind' => 'daily', 'open' => (int) config('esports.chess.challenge_hours')];
+            }
+        } catch (ChessRuleViolation $violation) {
+            $this->challengeError = $violation->challengeMessage($viewer, $opponent);
+
+            return;
+        } catch (BoardRuleViolation $violation) {
+            $this->challengeError = $violation->challengeMessage($viewer, $opponent);
+
+            return;
+        }
+
+        $this->opponent = $npub;
+        $this->sent = ['npub' => $npub, 'name' => $opponent->displayName(), 'game' => $tile['slug'], ...$sent];
+        unset($this->selected);
+    }
+
+    /**
+     * The npub of the first opponent card that is a request (the opponent lists the viewer, the viewer not them), null
+     * without one: the path strip's requests scroll to it.
+     *
+     * @param  array<int, RatedPairVerdict>  $verdicts
+     */
+    public function firstRequest(array $verdicts): ?string
+    {
+        foreach ($this::GROUPS as $group) {
+            foreach ($verdicts as $verdict) {
+                if ($this->groupOf($verdict) === $group && ($verdict->check(ConsensusRule::TrustedAndConnected)['facts']['relation'] ?? null) === 'lists-you') {
+                    return $verdict->opponent->npub;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** Whether the start card shows the challenge sent to this opponent (sent, in the chosen game). */
+    public function sentTo(?User $opponent): bool
+    {
+        return $opponent !== null && $this->sent !== null && $this->sent['npub'] === $opponent->npub && $this->sent['game'] === ($this->tile['slug'] ?? null);
+    }
+
+    private function forgetChallenge(): void
+    {
+        $this->sent = null;
+        $this->challengeError = '';
     }
 
     /** An add or accept in an opponent card (⚡opponent-button) changes the verdicts: render again. */
     #[On('opponent-list-changed')]
     public function listsChanged(): void
     {
-        unset($this->lists, $this->candidates, $this->verdicts, $this->selected, $this->chessChallengeUrl, $this->online);
+        unset($this->lists, $this->candidates, $this->verdicts, $this->selected, $this->chessChallengeOpen, $this->online);
     }
 
     /**
@@ -330,17 +452,18 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
     }
 
     /**
-     * The rated chess challenge to the selected opponent (RatedChess::challengeUrl()); null when rated
-     * chess is not open to the viewer in this mode, and the start card then leads to the rated queue.
+     * Whether the selected opponent can be challenged to rated chess here: rated chess open to the viewer in this mode
+     * (RatedChess::reason(), the gate RatedChess::challengeUrl() reads); false otherwise, and the start card then leads
+     * to the rated queue.
      */
     #[Computed]
-    public function chessChallengeUrl(): ?string
+    public function chessChallengeOpen(): bool
     {
         if (($this->tile['slug'] ?? null) !== 'chess' || $this->chosenMode === null || $this->selected === null) {
-            return null;
+            return false;
         }
 
-        return RatedChess::challengeUrl($this->selected->opponent, $this->chosenMode);
+        return RatedChess::challengeUrl($this->selected->opponent, $this->chosenMode) !== null;
     }
 
     /**
@@ -373,33 +496,30 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
     }
 
     /**
-     * Where the start of a rated match against this opponent leads, per game. The rated chess challenge is built for
-     * the selected opponent only (chessChallengeUrl()), so another chess card never links the selected one's challenge.
+     * The lobby a start that is no challenge leads to (startsChallenge() false): the game's rated queue, or the
+     * Hyperbitcoinization table. A challenge never leaves the wizard (challenge()).
      */
-    public function startUrl(?User $opponent): string
+    public function queueUrl(): string
     {
-        $tile = $this->tile;
-
-        return match ($tile['kind'] ?? null) {
-            'chess' => $opponent !== null && $opponent->id === $this->selected?->opponent->id ? ($this->chessChallengeUrl ?? route('chess.lobby')) : route('chess.lobby'),
-            'board' => $opponent !== null && ($this->chosenMode === BoardGame::CORRESPONDENCE || $this->offlineCorrespondence($opponent))
-                ? route('board.correspondence', [$tile['slug'], 'to' => $opponent->npub])
-                : route('board.lobby', $tile['slug']),
+        return match ($this->tile['kind'] ?? null) {
+            'chess' => route('chess.lobby'),
+            'board' => route('board.lobby', $this->tile['slug']),
             'hyper' => route('hyper.index'),
             default => route('mining'),
         };
     }
 
     /**
-     * Whether the start leads to a challenge of that opponent (true) or a queue that pairs mutual players (false); the
-     * selected opponent when none is named.
+     * Whether the start of that opponent is a challenge sent in place (true) or a queue that pairs mutual players
+     * (false); the selected opponent when none is named. The rated chess challenge is the selected opponent's only
+     * (chessChallengeOpen()), so another chess card picks instead.
      */
     public function startsChallenge(?User $opponent = null): bool
     {
         $opponent ??= $this->selected?->opponent;
 
         return match ($this->tile['kind'] ?? null) {
-            'chess' => $this->chessChallengeUrl !== null && $opponent !== null && $opponent->id === $this->selected?->opponent->id,
+            'chess' => $this->chessChallengeOpen && $opponent !== null && $opponent->id === $this->selected?->opponent->id,
             'board' => $opponent !== null && ($this->chosenMode === BoardGame::CORRESPONDENCE || $this->offlineCorrespondence($opponent)),
             default => false,
         };
@@ -514,7 +634,7 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
 
     /**
      * What an opponent card says (Blocking catalogue of the plan): the label, the concrete fact, and the
-     * one way out (`action`): start, opponent-button (add / accept), nudge, trust, message (the Nostr message of
+     * one way out (`action`): start, opponent-button (add / accept), nudge (the message of quickActions() as the nudge), trust, message (the Nostr message of
      * quickActions()), circle, countdown, games or none.
      *
      * @return array{label: string, fact: string, action: string, next_day: CarbonImmutable|null}
@@ -667,6 +787,10 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
     // The mode the start really starts (correspondence for an offline board opponent, finding 5).
     $startMode = $selected !== null ? $this->startMode() : $mode;
     $offline = $selected !== null && $this->offlineCorrespondence($selected->opponent);
+    // The challenge to the selected opponent went out (challenge()): the start card and the phone bar say so instead of the button.
+    $sentHere = $selected !== null && $this->sentTo($selected->opponent);
+    // The first "asked you" card in the list: "See the requests" scrolls there instead of leaving for the settings page.
+    $requestAnchor = $this->firstRequest($verdicts);
     $startLabel = match (true) {
         $selected === null => null,
         $offline => __('Challenge to correspondence'),
@@ -757,7 +881,7 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
             </ul>
             <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <div data-test="wizard-invite"><livewire:share-button type="opponent-invite" moment="season" :label="__('Invite players')" :downloads="false" wire:key="wizard-invite-trust" /></div>
-                <a href="{{ route('settings.opponents') }}#trust" class="rv-lk inline-flex min-h-11 items-center text-[13px]" data-test="wizard-how-trust">{{ __('How trust rises') }}</a>
+                @include('pages.mining.partials.trust-how', ['label' => __('How trust rises'), 'text' => __('A member who knows you adds you as an opponent.'), 'test' => 'wizard-how-trust', 'summaryClass' => 'rv-lk inline-flex min-h-11 items-center gap-1 text-[13px]', 'floating' => false])
             </div>
         </section>
         <section aria-labelledby="wizard-goal-h" class="flex flex-col gap-3" data-test="wizard-goal">
@@ -782,7 +906,8 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                 <div class="flex min-w-0 flex-col gap-0.5">
                     <span class="rv-m">{{ __('Your opponent list') }}</span>
                     <b class="text-[15px] whitespace-nowrap">{{ trans_choice(':count mutual|:count mutual', count($lists['mutual'])) }} <span class="text-xs font-normal text-ink-2">{{ __('of :count', ['count' => count($lists['entries'])]) }}</span></b>
-                    <a href="{{ route('settings.opponents') }}" class="rv-lk self-start text-[13px]">{{ __('Manage the list') }}</a>
+                    {{-- Managing the list is the settings page's (add, remove, the requests' facts): the link leaves and says so. --}}
+                    <a href="{{ route('settings.opponents') }}" class="rv-lk inline-flex items-center gap-1 self-start text-[13px]" data-test="wizard-manage-list"><x-icon name="settings" :size="12" class="shrink-0" />{{ __('Manage the list in Settings') }}</a>
                 </div>
             </div>
             <div class="flex items-start gap-3 p-4" data-test="wizard-path-requests">
@@ -791,7 +916,12 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                     <span class="rv-m">{{ __('Opponent requests') }}</span>
                     <b class="text-[15px] whitespace-nowrap">{{ trans_choice(':count open|:count open', count($lists['requests'])) }}</b>
                     @if ($lists['requests'] !== [])
-                        <a href="{{ route('settings.opponents') }}#requests" class="rv-lk self-start text-[13px]">{{ __('See the requests') }}</a>
+                        {{-- The requests stand in the wizard's own list (their cards accept) once a game and a mode are chosen; before that only the settings page lists them. --}}
+                        @if ($requestAnchor)
+                            <a href="#wizard-requests" class="rv-lk self-start text-[13px]" data-test="wizard-see-requests">{{ __('See the requests') }}</a>
+                        @else
+                            <a href="{{ route('settings.opponents') }}#requests" class="rv-lk inline-flex items-center gap-1 self-start text-[13px]" data-test="wizard-see-requests"><x-icon name="settings" :size="12" class="shrink-0" />{{ __('See the requests in Settings') }}</a>
+                        @endif
                     @endif
                 </div>
             </div>
@@ -800,19 +930,24 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                 <div class="flex min-w-0 flex-col gap-0.5">
                     <span class="rv-m">{{ __('How trust rises') }}</span>
                     <span class="text-[13px] leading-snug text-ink-2">{{ __('A member or a Trusted player lists you as an opponent. Games do not count.') }}</span>
-                    <a href="{{ route('settings.opponents') }}#trust" class="rv-lk self-start text-[13px]" data-test="wizard-how-trust">{{ __('How it rises') }}</a>
+                    @include('pages.mining.partials.trust-how', ['label' => __('How it rises'), 'text' => __('A member who knows you adds you as an opponent.'), 'test' => 'wizard-how-trust', 'summaryClass' => 'rv-lk inline-flex items-center gap-1 self-start text-[13px]', 'floating' => true])
                 </div>
             </div>
         </section>
         {{-- Below lg the strip is one chip row (MiningWizardPhone, finding 1): the rank against the minimum (its link leads to
              how trust rises), the mutual count, the requests. A fourth chip "So steigt Vertrauen" wrapped the row at 390. --}}
         <nav aria-label="{{ __('Your path to :season', ['season' => BadgeCopy::season(Seasons::live()->slug)]) }}" class="flex flex-wrap items-center gap-2 lg:hidden" data-test="wizard-path-phone">
-            <a href="{{ route('settings.opponents') }}#trust" class="inline-flex h-9 items-center gap-1.5 rounded-[4px] border border-win-ring px-2.5 text-[13px] whitespace-nowrap tabular-nums hover:border-win" title="{{ __('How trust rises') }}" data-test="wizard-path-phone-rank">
-                <x-icon name="shield-check" :size="14" class="shrink-0 text-win" /><span class="sr-only text-ellipsis">{{ __('Rank :rank · Trusted from :minimum', ['rank' => $trust['rank'], 'minimum' => $trust['minimum']]) }}, {{ __('How trust rises') }}</span><span aria-hidden="true">{{ $trust['rank'] }}/{{ $trust['minimum'] }}</span>
-            </a>
-            <a href="{{ route('settings.opponents') }}" class="inline-flex h-9 items-center gap-1.5 rounded-[4px] border border-line px-2.5 text-[13px] whitespace-nowrap hover:border-ink-2" data-test="wizard-path-phone-mutual"><x-icon name="user" :size="14" class="shrink-0 text-ink-2" />{{ trans_choice(':count mutual|:count mutual', count($lists['mutual'])) }}</a>
+            {{-- The rank chip opens how trust rises in place (a disclosure, R11 own styled), it no longer leaves the wizard. --}}
+            <details class="group relative" data-test="wizard-path-phone-rank">
+                <summary class="inline-flex h-9 cursor-pointer list-none items-center gap-1.5 rounded-[4px] border border-win-ring px-2.5 text-[13px] whitespace-nowrap tabular-nums hover:border-win [&::-webkit-details-marker]:hidden" title="{{ __('How trust rises') }}">
+                    <x-icon name="shield-check" :size="14" class="shrink-0 text-win" /><span class="sr-only text-ellipsis">{{ __('Rank :rank · Trusted from :minimum', ['rank' => $trust['rank'], 'minimum' => $trust['minimum']]) }}, {{ __('How trust rises') }}</span><span aria-hidden="true">{{ $trust['rank'] }}/{{ $trust['minimum'] }}</span>
+                </summary>
+                <p class="absolute top-full left-0 z-20 m-0 mt-1 w-[min(320px,calc(100vw-32px))] rounded-[4px] border border-line bg-card p-3 text-[13px] leading-snug text-ink-2 shadow-ring" data-test="wizard-path-phone-rank-text">{{ __('A member who knows you adds you as an opponent.') }}</p>
+            </details>
+            {{-- The list is managed on the settings page: the chip leaves and its gear says so. --}}
+            <a href="{{ route('settings.opponents') }}" class="inline-flex h-9 items-center gap-1.5 rounded-[4px] border border-line px-2.5 text-[13px] whitespace-nowrap hover:border-ink-2" aria-label="{{ trans_choice(':count mutual|:count mutual', count($lists['mutual'])) }}, {{ __('Manage the list in Settings') }}" data-test="wizard-path-phone-mutual"><x-icon name="user" :size="14" class="shrink-0 text-ink-2" />{{ trans_choice(':count mutual|:count mutual', count($lists['mutual'])) }}<x-icon name="settings" :size="12" class="shrink-0 text-ink-3" /></a>
             @if ($lists['requests'] !== [])
-                <a href="{{ route('settings.opponents') }}#requests" class="inline-flex h-9 items-center gap-1.5 rounded-[4px] border border-btc px-2.5 text-[13px] whitespace-nowrap" data-test="wizard-path-phone-requests"><x-icon name="bell" :size="14" class="shrink-0 text-btc" />{{ trans_choice(':count request|:count requests', count($lists['requests'])) }}</a>
+                <a href="{{ $requestAnchor ? '#wizard-requests' : route('settings.opponents').'#requests' }}" class="inline-flex h-9 items-center gap-1.5 rounded-[4px] border border-btc px-2.5 text-[13px] whitespace-nowrap" data-test="wizard-path-phone-requests"><x-icon name="bell" :size="14" class="shrink-0 text-btc" />{{ trans_choice(':count request|:count requests', count($lists['requests'])) }}@unless ($requestAnchor)<x-icon name="settings" :size="12" class="shrink-0 text-ink-3" />@endunless</a>
             @endif
         </nav>
 
@@ -940,7 +1075,7 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                                         $isSelected = $selected !== null && $selected->opponent->id === $user->id;
                                         $isOnline = $verdict->mines() && ($online[$user->id] ?? false);
                                     @endphp
-                                    <article @class(['flex min-w-0 flex-col gap-2 rounded-[4px] border-l-[3px] bg-card p-3 shadow-ring lg:p-4',
+                                    <article @if ($requestAnchor === $user->npub) id="wizard-requests" @endif @class(['flex min-w-0 scroll-mt-24 flex-col gap-2 rounded-[4px] border-l-[3px] bg-card p-3 shadow-ring lg:p-4',
                                                 'border-win' => $group === 'fits', 'border-btc' => $group === 'once', 'border-loss' => ! $verdict->mines(), 'outline outline-1 outline-btc' => $isSelected])
                                              data-test="wizard-opponent" data-status="{{ $verdict->status }}" data-reason="{{ $verdict->reason ?? '' }}" data-npub="{{ $user->npub }}" data-online="{{ $isOnline ? 'true' : 'false' }}" wire:key="wizard-opponent-{{ $user->id }}">
                                         <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -970,24 +1105,35 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                                         <div class="flex min-w-0 flex-wrap items-center gap-2 max-md:w-full md:justify-end" data-test="wizard-way-out" data-action="{{ $card['action'] }}">
                                             @switch ($card['action'])
                                                 @case ('start')
-                                                    @if ($this->startsChallenge($user))
-                                                        <a href="{{ $this->startUrl($user) }}" class="rv-b is-sm whitespace-nowrap max-md:h-11 max-md:w-full" data-test="wizard-card-start">{{ $this->offlineCorrespondence($user) ? __('Challenge to correspondence') : __('Challenge') }}</a>
+                                                    @if ($this->sentTo($user))
+                                                        <span class="rv-tag is-ok whitespace-nowrap" data-test="wizard-card-sent">{{ __('Sent') }}</span>
+                                                    @elseif ($this->startsChallenge($user))
+                                                        {{-- Sent in place (challenge()), never a link to the challenge page. --}}
+                                                        <button type="button" wire:click="challenge('{{ $user->npub }}')" wire:loading.attr="disabled" class="rv-b is-sm whitespace-nowrap disabled:opacity-60 max-md:h-11 max-md:w-full" data-test="wizard-card-start">{{ $this->offlineCorrespondence($user) ? __('Challenge to correspondence') : __('Challenge') }}</button>
                                                     @else
                                                         <button type="button" wire:click="pickOpponent('{{ $user->npub }}')" class="rv-b2 is-sm whitespace-nowrap max-md:h-11 max-md:w-full" data-test="wizard-card-pick">{{ $isSelected ? __('Selected') : __('Choose') }}</button>
                                                     @endif
                                                     @break
                                                 @case ('opponent-button')
-                                                    <livewire:opponent-button :player="$user" inline :note="false" :wire:key="'wizard-add-'.$user->id" />
+                                                    {{-- The relation the wizard read already (lists()): the button reads neither list again on this render. --}}
+                                                    <livewire:opponent-button :player="$user" inline :note="false" :mine="in_array($user->pubkey, $lists['entries'], true)" :theirs="in_array($user->pubkey, $lists['listed_by'], true)" :wire:key="'wizard-add-'.$user->id" />
                                                     @break
                                                 @case ('nudge')
-                                                    {{-- The Nostr nudge (P5): the invite note, mentioning the player who has not listed the viewer back. --}}
-                                                    <div class="min-w-0 max-md:w-full" data-test="wizard-nudge"><livewire:share-button type="opponent-nudge" :moment="$user->npub" :label="__('Nudge on Nostr')" :downloads="false" secondary :wire:key="'wizard-nudge-'.$user->id" /></div>
+                                                    {{-- The nudge is a private message, never a public note (the owner, 2026-12-06): the message dialog below with the draft "Add me as an opponent" (quickActions()). --}}
+                                                    @if ($quick['dm'] !== null)
+                                                        <button type="button" class="rv-b2 is-sm whitespace-nowrap max-md:h-11 max-md:w-full" data-test="wizard-dm" data-draft="{{ $quick['dm'] }}" data-way-out="nudge"
+                                                                x-on:click="$dispatch('wizard-dm', { pubkey: @js($user->pubkey), name: @js($user->displayName()), text: $el.dataset.draft })"
+                                                                aria-label="{{ __('Nudge :name by DM', ['name' => $user->displayName()]) }}">
+                                                            <x-icon name="chat" :size="14" class="shrink-0" />{{ __('Nudge by DM') }}
+                                                        </button>
+                                                    @endif
                                                     @break
                                                 @case ('trust')
-                                                    <a href="{{ route('settings.opponents') }}#trust" class="rv-b2 is-sm whitespace-nowrap max-md:h-11 max-md:w-full">{{ __('How trust rises') }}</a>
+                                                    @include('pages.mining.partials.trust-how', ['label' => __('How trust rises'), 'text' => __('A member who knows :name adds them as an opponent.', ['name' => $user->displayName()]), 'test' => 'wizard-card-trust', 'summaryClass' => 'rv-b2 is-sm inline-flex items-center gap-1.5 whitespace-nowrap max-md:h-11 max-md:w-full', 'floating' => false])
                                                     @break
                                                 @case ('circle')
-                                                    <a href="{{ route('settings.opponents') }}" class="rv-b2 is-sm whitespace-nowrap max-md:h-11 max-md:w-full">{{ __('A second opponent opens your circle') }}</a>
+                                                    {{-- A second opponent from another circle is added on the settings page: the button leaves and says so. --}}
+                                                    <a href="{{ route('settings.opponents') }}" class="rv-b2 is-sm inline-flex items-center gap-1.5 whitespace-nowrap max-md:h-11 max-md:w-full" data-test="wizard-card-circle"><x-icon name="settings" :size="14" class="shrink-0" />{{ __('Add a second opponent in Settings') }}</a>
                                                     @break
                                                 @case ('countdown')
                                                     <span class="inline-flex flex-col items-start gap-1 text-xs text-ink-2 md:items-end">{{ __('Again tomorrow') }}<x-ui.countdown :at="$card['next_day']" units="hms" size="sm" :label="__('Again in')" /></span>
@@ -1013,9 +1159,9 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                                             @endswitch
                                             {{-- Quick actions (quickActions()): the add, and a message that tells the opponent what they have to do, written in the one dialog below. --}}
                                             @if ($quick['list'])
-                                                <livewire:opponent-button :player="$user" inline :note="false" :wire:key="'wizard-quick-add-'.$user->id" />
+                                                <livewire:opponent-button :player="$user" inline :note="false" :mine="in_array($user->pubkey, $lists['entries'], true)" :theirs="in_array($user->pubkey, $lists['listed_by'], true)" :wire:key="'wizard-quick-add-'.$user->id" />
                                             @endif
-                                            @if ($quick['dm'] !== null)
+                                            @if ($quick['dm'] !== null && $card['action'] !== 'nudge')
                                                 <button type="button" class="rv-b2 is-sm whitespace-nowrap max-md:h-11 max-md:w-full" data-test="wizard-dm" data-draft="{{ $quick['dm'] }}"
                                                         x-on:click="$dispatch('wizard-dm', { pubkey: @js($user->pubkey), name: @js($user->displayName()), text: $el.dataset.draft })"
                                                         aria-label="{{ __('Message :name on Nostr', ['name' => $user->displayName()]) }}">
@@ -1099,8 +1245,17 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                             <span class="min-w-0 truncate text-xs text-ink-2">{{ $tile['name'] }} {{ $this->modeLabel($tile['slug'], $startMode) }}</span>
                             <b class="ml-auto font-display text-[16px] whitespace-nowrap text-btc-hi tabular-nums">{{ __(':sats sats', ['sats' => $sats($tile['modes'][$startMode])]) }}</b>
                         </div>
-                        {{-- The name stands left of the sats: the button keeps the short verb (finding 2). --}}
-                        <a href="{{ $this->startUrl($selected->opponent) }}" class="rv-b h-12 w-full" data-test="wizard-start-button-phone">{{ $startLabel }}</a>
+                        {{-- The name stands left of the sats: the button keeps the short verb (finding 2). A challenge is sent in place and the bar then says so; only a queue leaves. --}}
+                        @if ($sentHere)
+                            @include('pages.mining.partials.challenge-sent', ['sent' => $this->sent, 'phone' => true])
+                        @elseif ($this->startsChallenge())
+                            <button type="button" wire:click="challenge('{{ $selected->opponent->npub }}')" wire:loading.attr="disabled" class="rv-b h-12 w-full disabled:opacity-60" data-test="wizard-start-button-phone">{{ $startLabel }}</button>
+                        @else
+                            <a href="{{ $this->queueUrl() }}" class="rv-b h-12 w-full" data-test="wizard-start-button-phone">{{ $startLabel }}</a>
+                        @endif
+                        @if ($this->challengeError !== '')
+                            <p role="alert" class="m-0 text-xs text-loss" data-test="wizard-challenge-error-phone">{{ $this->challengeError }}</p>
+                        @endif
                     </div>
                 @elseif ($tile !== null && $mode !== null && ! $hyper)
                     {{-- Phone, nobody fits (no mutual opponent, all blocked): the invite stands in for the start and stays above the tab bar, as the start bar does. --}}
@@ -1120,7 +1275,7 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                     @elseif ($hyper)
                         <b class="font-display text-[30px] leading-tight text-btc-hi tabular-nums">{{ __(':sats sats', ['sats' => $sats($tile['modes'][$mode])]) }}</b>
                         <span class="rv-m">{{ __('per winner') }}</span>
-                        <a href="{{ $this->startUrl(null) }}" class="rv-b h-[52px] w-full" data-test="wizard-start-button" data-target="hyper">{{ __('Sit down') }}</a>
+                        <a href="{{ $this->queueUrl() }}" class="rv-b h-[52px] w-full" data-test="wizard-start-button" data-target="hyper">{{ __('Sit down') }}</a>
                     @elseif ($selected !== null)
                         @php $cubes = $this->cubes($selected); @endphp
                         <div class="flex min-w-0 items-center gap-3">
@@ -1132,8 +1287,20 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                         </div>
                         <b class="font-display text-[30px] leading-tight text-btc-hi tabular-nums" data-test="wizard-start-sats">{{ __(':sats sats', ['sats' => $sats($tile['modes'][$startMode])]) }}</b>
                         <span class="rv-m -mt-2">{{ __('per winner') }}</span>
-                        <a href="{{ $this->startUrl($selected->opponent) }}" class="rv-b h-[52px] w-full" data-test="wizard-start-button" data-target="{{ $offline ? 'correspondence' : ($this->startsChallenge() ? 'challenge' : 'queue') }}">{{ $startLabel }}</a>
-                        @if ($offline)
+                        @if ($sentHere)
+                            @include('pages.mining.partials.challenge-sent', ['sent' => $this->sent, 'phone' => false])
+                        @elseif ($this->startsChallenge())
+                            {{-- "Herausfordern" sends in place (challenge()); the card then says it was sent. --}}
+                            <button type="button" wire:click="challenge('{{ $selected->opponent->npub }}')" wire:loading.attr="disabled" class="rv-b h-[52px] w-full disabled:opacity-60" data-test="wizard-start-button" data-target="{{ $offline ? 'correspondence' : 'challenge' }}">{{ $startLabel }}</button>
+                        @else
+                            <a href="{{ $this->queueUrl() }}" class="rv-b h-[52px] w-full" data-test="wizard-start-button" data-target="queue">{{ $startLabel }}</a>
+                        @endif
+                        @if ($this->challengeError !== '')
+                            <p role="alert" class="m-0 rounded-[4px] bg-loss-tint px-3 py-2 text-xs text-loss" data-test="wizard-challenge-error">{{ $this->challengeError }}</p>
+                        @endif
+                        @if ($sentHere)
+                            {{-- Sent: no second way to start. --}}
+                        @elseif ($offline)
                             {{-- The picked opponent is not on the site: the queue would pair a stranger, so the start is the correspondence challenge; the queue stays one tap away. --}}
                             <p class="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-2" data-test="wizard-start-offline">{{ __(':name is not online right now.', ['name' => $selected->opponent->displayName()]) }} <a href="{{ route('board.lobby', $tile['slug']) }}" class="rv-lk inline-flex min-h-11 items-center" data-test="wizard-start-queue">{{ __('Join the rated queue instead') }}</a></p>
                         @elseif (! $this->startsChallenge())
@@ -1153,8 +1320,8 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                             <p class="m-0 text-xs text-btc" data-test="wizard-start-once">{{ __('Same circle: this block is your only one together this season.') }}</p>
                         @endif
                         @if ($tile['kind'] === 'chess')
-                            {{-- The rated chess challenge to this opponent (chessChallengeUrl()). --}}
-                            <div data-test="wizard-chess-challenge-slot" data-ready="{{ $this->chessChallengeUrl === null ? 'false' : 'true' }}" hidden></div>
+                            {{-- The rated chess challenge to this opponent (chessChallengeOpen()). --}}
+                            <div data-test="wizard-chess-challenge-slot" data-ready="{{ $this->chessChallengeOpen ? 'true' : 'false' }}" hidden></div>
                         @endif
                     @else
                         @php $nobody = $lists['mutual'] === []; @endphp

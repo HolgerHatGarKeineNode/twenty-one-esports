@@ -38,6 +38,10 @@ use Livewire\Component;
  * profile standard or under an impersonation hold carries the same warning
  * as a request card on /settings/opponents ({@see AcceptWarnings}); the add
  * or accept then opens an explicit confirm, and nothing is signed before it.
+ *
+ * `mine` / `theirs`: a page that already read both lists (the /mining wizard's cards) passes whether the viewer lists
+ * the player and the player lists the viewer, so the first render reads neither list nor the player again (three
+ * queries a card). Kept for that render only: every later request of this component reads both lists itself.
  */
 new class extends Component {
     #[Locked]
@@ -62,9 +66,21 @@ new class extends Component {
     #[Locked]
     public bool $primary = false;
 
-    public function mount(User $player, bool $inline = false, bool $afterGame = false, bool $ratedNext = true, bool $note = true, bool $primary = false): void
+    /** The player passed to mount(), for the first render only (not kept between requests). */
+    protected ?User $mounted = null;
+
+    /** Whether the viewer lists the player, as the page passed it; first render only. */
+    protected ?bool $knownMine = null;
+
+    /** Whether the player lists the viewer, as the page passed it; first render only. */
+    protected ?bool $knownTheirs = null;
+
+    public function mount(User $player, bool $inline = false, bool $afterGame = false, bool $ratedNext = true, bool $note = true, bool $primary = false, ?bool $mine = null, ?bool $theirs = null): void
     {
         $this->playerId = $player->id;
+        $this->mounted = $player;
+        $this->knownMine = $mine;
+        $this->knownTheirs = $theirs;
         $this->inline = $inline;
         $this->afterGame = $afterGame;
         $this->ratedNext = $ratedNext;
@@ -141,7 +157,7 @@ new class extends Component {
 
     private function player(): User
     {
-        return User::query()->findOrFail($this->playerId);
+        return $this->mounted ??= User::query()->findOrFail($this->playerId);
     }
 
     private function me(): User
@@ -158,8 +174,8 @@ new class extends Component {
     $player = $this->player();
     $show = $viewer instanceof User && $viewer->id !== $player->id && OpponentLists::forLeague() !== null;
     $opponents = app(Opponents::class);
-    $mine = $show && $opponents->lists($viewer, $player);
-    $theirs = $show && $opponents->lists($player, $viewer);
+    $mine = $show && ($this->knownMine ?? $opponents->lists($viewer, $player));
+    $theirs = $show && ($this->knownTheirs ?? $opponents->lists($player, $viewer));
     $name = $player->displayName();
     // D17: why rated play with them stays closed for now, before the add; no query while both switches are off.
     $warning = $show && ! $mine ? (AcceptWarnings::for([$player])[$player->pubkey] ?? null) : null;

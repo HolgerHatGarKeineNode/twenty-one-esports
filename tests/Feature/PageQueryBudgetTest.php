@@ -398,8 +398,15 @@ test('the live hero of /mining stays within its budget once a trust run exists',
  */
 const WIZARD_CHECK_BUDGET = 76;
 
-test('the wizard with a game chosen stays within its budget, and eight opponents cost no more queries than two', function () {
-    $this->travelTo(now()->setTime(12, 0));
+/**
+ * The wizard's world: a live season with a trust run; `player` makes a Trusted player (rank 80, own circle), `add` puts
+ * the second on the first one's opponent list.
+ *
+ * @return array{player: Closure(int): array{0: User, 1: TestSigner}, add: Closure(array, array): void}
+ */
+function wizardBudgetLeague(): array
+{
+    test()->travelTo(now()->setTime(12, 0));
     config(['esports.league.nsec' => (new TestSigner)->secret, 'esports.chess.rated_queue' => true, 'esports.fair_play.profile_standard.enabled' => false]);
     $season = openSeason();
     $trust = new TestSigner;
@@ -418,8 +425,14 @@ test('the wizard with a game chosen stays within its budget, and eight opponents
     $opponents = app(Opponents::class);
     $add = function (array $a, array $b) use ($opponents): void {
         $opponents->add($a[0], $b[0], $a[1]->signTemplates($opponents->prepareAdd($a[0], $b[0])));
-        $this->travel(1)->seconds();
+        test()->travel(1)->seconds();
     };
+
+    return ['player' => $player, 'add' => $add];
+}
+
+test('the wizard with a game chosen stays within its budget, and eight opponents cost no more queries than two', function () {
+    ['player' => $player, 'add' => $add] = wizardBudgetLeague();
     $viewer = $player(0);
     $mutual = function (int $from, int $to) use ($player, $add, $viewer): void {
         foreach (range($from, $to) as $n) {
@@ -440,6 +453,33 @@ test('the wizard with a game chosen stays within its budget, and eight opponents
         ->and(substr_count($eight['html'], 'data-test="wizard-opponent"'))->toBe(8)
         ->and($eight['queries'])->toBe($two['queries'])
         ->and($eight['queries'])->toBeLessThanOrEqual(WIZARD_CHECK_BUDGET);
+});
+
+/*
+| The add / accept on a wizard card (⚡opponent-button) gets the relation the wizard already read (`mine`, `theirs`) and
+| the player model: measured on 2026-12-06 it cost 3 queries a card on mount before (findOrFail and both lists).
+*/
+test('the wizard\'s add and accept buttons on the opponent cards cost no query per card', function () {
+    ['player' => $player, 'add' => $add] = wizardBudgetLeague();
+    $viewer = $player(0);
+    $asking = function (int $from, int $to) use ($player, $add, $viewer): void {
+        foreach (range($from, $to) as $n) {
+            $add($player($n), $viewer);
+        }
+    };
+    $this->actingAs($viewer[0]);
+    $uri = route('mining', ['game' => 'chess', 'mode' => 'blitz']);
+
+    $asking(1, 2);
+    $two = budgetLoad($uri);
+    $asking(3, 6);
+    $six = budgetLoad($uri);
+
+    fwrite(STDERR, 'wizard opponent-button cards: '.json_encode(['two' => $two['queries'], 'six' => $six['queries']]).PHP_EOL);
+
+    expect(substr_count($two['html'], 'data-test="opponent" data-state="lists-you"'))->toBe(2)
+        ->and(substr_count($six['html'], 'data-test="opponent" data-state="lists-you"'))->toBe(6)
+        ->and($six['queries'])->toBe($two['queries']);
 });
 
 /*

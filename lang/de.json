@@ -9842,7 +9842,6 @@
     "Nobody to check yet: nobody lists you, you list nobody, and you have not played anyone.": "Noch niemand zu prüfen: Niemand listet dich, du listest niemanden und hast noch gegen niemanden gespielt.",
     "Checks for :name": "Prüfungen für :name",
     "Choose": "Wählen",
-    "Nudge on Nostr": "Auf Nostr anstupsen",
     "A second opponent opens your circle": "Ein zweiter Gegner öffnet deinen Kreis",
     "Again tomorrow": "Morgen wieder",
     "Again in": "Wieder in",
@@ -9884,7 +9883,6 @@
     "Accept casual": "Ungewertet annehmen",
     "Invite casual instead": "Stattdessen ungewertet einladen",
     "Add me as an opponent on TWENTY ONE Esports, then we mine :season together.": "Trag mich auf TWENTY ONE Esports als Gegner ein, dann schürfen wir zusammen :season.",
-    "I added you as an opponent on TWENTY ONE Esports. Add me back, then we mine :season together.": "Ich hab dich auf TWENTY ONE Esports als Gegner eingetragen. Trag mich auch ein, dann schürfen wir zusammen :season.",
     "Play this rated and mine": "Gewertet spielen und schürfen",
     "Start the match": "Los geht's",
     ":name invites you to mine :season": ":name lädt dich ein, :season zu schürfen",
@@ -9931,5 +9929,13 @@
     "Hi :name, I want to mine :season with you on TWENTY ONE Esports. This is what it still needs from you:": "Hi :name, ich will mit dir auf TWENTY ONE Esports :season schürfen. Dafür fehlt noch etwas von dir:",
     "Your account cannot play rated at the moment. Your page on the site shows you what is missing: :url": "Dein Konto kann im Moment nicht gewertet spielen. Deine Seite zeigt dir, was fehlt: :url",
     "You are not Trusted yet: a member who knows you adds you as an opponent. How it works: :url": "Du bist noch nicht Trusted: Ein Mitglied, das dich kennt, trägt dich als Gegner ein. So geht's: :url",
-    "Add me as an opponent: :url": "Trag mich als Gegner ein: :url"
+    "Add me as an opponent: :url": "Trag mich als Gegner ein: :url",
+    "Challenge sent to :name · :hours h to accept": "Herausforderung an :name gesendet · :hours h zum Annehmen",
+    "Challenge sent to :name · open for :minutes min": "Herausforderung an :name gesendet · :minutes Min. offen",
+    "A member who knows :name adds them as an opponent.": "Ein Mitglied, das :name kennt, trägt :name als Gegner ein.",
+    "Manage the list in Settings": "Liste in den Einstellungen verwalten",
+    "See the requests in Settings": "Anfragen in den Einstellungen ansehen",
+    "Add a second opponent in Settings": "Zweiten Gegner in den Einstellungen hinzufügen",
+    "Nudge by DM": "Per DM anstupsen",
+    "Nudge :name by DM": ":name per DM anstupsen"
 }
