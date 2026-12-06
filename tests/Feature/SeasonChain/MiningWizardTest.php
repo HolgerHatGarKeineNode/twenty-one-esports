@@ -14,6 +14,7 @@ use App\Games\GameRegistry;
 use App\Models\BoardGame;
 use App\Models\Clan;
 use App\Models\ClanMember;
+use App\Models\FairPlayBar;
 use App\Models\NostrEvent;
 use App\Models\TrustRank;
 use App\Models\TrustRun;
@@ -540,4 +541,87 @@ test('the wizard (P5): "waiting for :name" nudges that player on Nostr, and an i
         ->assertSeeHtml('data-test="wizard-start-opponent">ben</b>')->assertSeeHtml('data-test="wizard-invite-more"')
         ->assertSee('data-test="wizard-step-start"', false)->assertSee('Start the match')
         ->call('$refresh')->assertOk();
+});
+
+/** The draft of a card's "Message on Nostr", decoded; null without the button. */
+function miningWizardDraft(array $card): ?string
+{
+    return preg_match('/data-test="wizard-dm" data-draft="([^"]*)"/', $card['html'], $draft) === 1 ? html_entity_decode($draft[1], ENT_QUOTES) : null;
+}
+
+test('the wizard: an opponent who is not Trusted and on neither list gets the add and a message that says how trust rises and asks for the add', function () {
+    miningWizardSeason();
+    [$ana, $ben] = [miningWizardPlayer('ana', 80, ['root-a', 100]), miningWizardPlayer('ben', 80, ['root-b', 100])];
+    miningWizardPlay($ana[0], $ben[0]);
+    TrustRank::query()->where('pubkey', $ben[0]->pubkey)->update(['rank' => 40]);
+    test()->travel(1)->days();
+
+    $card = miningWizardCard(miningWizardOpen($ana[0])->getContent(), $ben[0]);
+
+    expect([$card['reason'], $card['action']])->toBe(['not-trusted', 'trust'])
+        ->and($card['html'])->toContain('data-test="opponent-add"')->toContain('Message on Nostr')
+        ->and(miningWizardDraft($card))->toBe("Hi ben, I want to mine Season 1 with you on TWENTY ONE Esports. This is what it still needs from you:\n\n"
+            .'You are not Trusted yet: a member who knows you adds you as an opponent. How it works: '.route('settings.opponents')."#trust\n\n"
+            .'Add me as an opponent: '.route('mining.invite', $ana[0]->npub));
+
+    // The page with such a card survives a Livewire round trip.
+    Livewire::withQueryParams(['game' => Blockli::SLUG, 'mode' => 'blitz'])->actingAs($ana[0])->test('pages::mining')
+        ->assertSeeHtml('data-test="wizard-dm"')->assertSeeHtml('data-test="wizard-dm-dialog"')
+        ->call('$refresh')->assertOk()->assertSeeHtml('data-test="wizard-dm"');
+});
+
+test('the wizard: a barred opponent\'s way out is the message, which says neither the kind nor the reason of the bar', function () {
+    miningWizardSeason();
+    [$ana, $ben] = [miningWizardPlayer('ana', 80, ['root-a', 100]), miningWizardPlayer('ben', 80, ['root-b', 100])];
+    $admin = User::factory()->create();
+    miningWizardPlay($ana[0], $ben[0]);
+    FairPlayBar::query()->create(['user_id' => $ben[0]->id, 'pubkey' => $ben[0]->pubkey, 'reason' => 'Ticket 4711', 'until' => now()->addDays(3), 'barred_by_id' => $admin->id, 'barred_by_pubkey' => $admin->pubkey]);
+    test()->travel(1)->days();
+
+    $card = miningWizardCard(miningWizardOpen($ana[0])->getContent(), $ben[0]);
+    $draft = miningWizardDraft($card);
+
+    expect([$card['reason'], $card['action']])->toBe(['not-trusted', 'message'])
+        ->and($card['html'])->toContain('ben cannot play rated at the moment.')->not->toContain('No way out this season')
+        // On neither list: the add, and the message asks for it too, in one text.
+        ->toContain('data-test="opponent-add"')
+        ->and($draft)->toBe("Hi ben, I want to mine Season 1 with you on TWENTY ONE Esports. This is what it still needs from you:\n\n"
+            .'Your account cannot play rated at the moment. Your page on the site shows you what is missing: '.route('dashboard')."\n\n"
+            .'Add me as an opponent: '.route('mining.invite', $ana[0]->npub))
+        // Without the npub in the invite link, whose letters could spell anything.
+        ->and(mb_strtolower(str_replace(route('mining.invite', $ana[0]->npub), '', $draft)))->not->toContain('ticket')->not->toContain('4711')->not->toContain('bar')->not->toContain('held')->not->toContain('fair');
+});
+
+test('the wizard: a fitting opponent, a same-clan one and the one who asked you get no message; waiting for an opponent asks for the add next to the nudge', function () {
+    miningWizardSeason();
+    [$ana, $ben, $cleo, $dan, $eve] = [miningWizardPlayer('ana', 80, ['root-a', 100]), miningWizardPlayer('ben', 80, ['root-b', 100]), miningWizardPlayer('cleo', 80, ['root-c', 100]),
+        miningWizardPlayer('dan', 80, ['root-d', 100]), miningWizardPlayer('eve', 80, ['root-e', 100])];
+    miningWizardMutual($ana, $ben);
+    $clan = Clan::factory()->create(['name' => 'Stackers']);
+    foreach ([$ana[0], $cleo[0]] as $player) {
+        ClanMember::query()->create(['clan_id' => $clan->id, 'user_id' => $player->id, 'role' => ClanRole::Member, 'joined_at' => now()]);
+    }
+    miningWizardMutual($ana, $cleo);
+    miningWizardAdds($dan, $ana);
+    miningWizardAdds($ana, $eve);
+
+    $html = miningWizardOpen($ana[0])->getContent();
+    [$fits, $sameClan, $asked, $waiting] = array_map(fn (array $player): array => miningWizardCard($html, $player[0]), [$ben, $cleo, $dan, $eve]);
+
+    expect([$fits['action'], $sameClan['action'], $asked['action'], $waiting['action']])->toBe(['start', 'clan', 'opponent-button', 'nudge'])
+        ->and(miningWizardDraft($fits))->toBeNull()
+        ->and(miningWizardDraft($sameClan))->toBeNull()
+        ->and(miningWizardDraft($asked))->toBeNull()
+        // One add per card: "asked you" has it as its way out, not twice.
+        ->and(substr_count($asked['html'], 'data-test="opponent-add"'))->toBe(1)
+        ->and($waiting['html'])->toContain('data-test="wizard-nudge"')->not->toContain('data-test="opponent-add"')
+        ->and(miningWizardDraft($waiting))->toBe("Hi eve, I want to mine Season 1 with you on TWENTY ONE Esports. This is what it still needs from you:\n\n"
+            .'Add me as an opponent: '.route('mining.invite', $ana[0]->npub));
+});
+
+test('the wizard: a guest gets no message button and no message dialog', function () {
+    miningWizardSeason();
+
+    $this->get(route('mining', ['game' => Blockli::SLUG, 'mode' => 'blitz']))->assertOk()
+        ->assertDontSee('data-test="wizard-dm"', false)->assertDontSee('data-test="wizard-dm-dialog"', false);
 });

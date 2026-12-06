@@ -514,8 +514,8 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
 
     /**
      * What an opponent card says (Blocking catalogue of the plan): the label, the concrete fact, and the
-     * one way out (`action`): start, opponent-button (add / accept), nudge, trust, circle, countdown, games
-     * or none.
+     * one way out (`action`): start, opponent-button (add / accept), nudge, trust, message (the Nostr message of
+     * quickActions()), circle, countdown, games or none.
      *
      * @return array{label: string, fact: string, action: string, next_day: CarbonImmutable|null}
      */
@@ -543,7 +543,8 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
             'trust' => match (true) {
                 ($verdict->check(ConsensusRule::TrustedAndConnected)['subject'] ?? null) === $viewer?->pubkey
                     => $card(__('You are not Trusted yet'), __('You: rank :rank, Trusted from :minimum', ['rank' => $rule1['viewer_rank'], 'minimum' => $rule1['minimum']]), 'trust'),
-                (bool) ($rule1['opponent_barred'] ?? false) => $card(__(':name cannot play rated at the moment.', ['name' => $name]), __('Trusted from rank :minimum', ['minimum' => $rule1['minimum']]), 'none'),
+                // The bar may end or be a profile standard the opponent can meet: the way out is the message (quickActions()).
+                (bool) ($rule1['opponent_barred'] ?? false) => $card(__(':name cannot play rated at the moment.', ['name' => $name]), __('Trusted from rank :minimum', ['minimum' => $rule1['minimum']]), 'message'),
                 $related => $card(__(':name is not Trusted yet', ['name' => $name]), __('Rank :rank of :minimum', ['rank' => $rule1['opponent_rank'], 'minimum' => $rule1['minimum']]), 'trust'),
                 default => $card(__(':name is not Trusted yet', ['name' => $name]), __('Trusted from rank :minimum', ['minimum' => $rule1['minimum'] ?? RatedTrustGate::minimum()]), 'trust'),
             },
@@ -568,6 +569,55 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
             'clan' => $card(__('Same clan'), __('You are both in :clan, counted at the start', ['clan' => $this->clanNames[$verdict->check(ConsensusRule::SameClan)['facts']['opponent_clan'] ?? ''] ?? __('one clan')]), 'clan'),
             default => $card(__('This game mines nothing (yet)'), \App\Support\SeasonChain\ChainOverview::reasonLabel((string) $verdict->reason), 'games'),
         };
+    }
+
+    /**
+     * The quick actions of an opponent card next to its one way out (the owner, 2026-12-06: blocked cards had no way to
+     * add the opponent or to tell them what they have to do). `list`: the add (⚡opponent-button) whenever the viewer does
+     * not list the opponent yet and the way out is not that add already. `dm`: the draft of a Nostr message that tells the
+     * OPPONENT what they still have to do for the two to mine together; null where they can do nothing about the block
+     * (same clan, circle, a day or season limit, a game that mines nothing), where the viewer is the one blocked, and
+     * without both keys. Privacy: the kind and reason of a bar never reach the draft (a hold is an account check, admin
+     * bars are not public), only that the account cannot play rated now and that its own page shows what is missing.
+     *
+     * @return array{list: bool, dm: string|null}
+     */
+    public function quickActions(RatedPairVerdict $verdict, string $action): array
+    {
+        $viewer = auth()->user();
+        $opponent = $verdict->opponent;
+        $rule1 = $verdict->check(ConsensusRule::TrustedAndConnected)['facts'] ?? [];
+        $relation = $rule1['relation'] ?? 'mutual';
+        $list = ! $verdict->mines() && in_array($relation, ['none', 'lists-you'], true) && $action !== 'opponent-button';
+        $season = Seasons::live();
+
+        $messages = $viewer instanceof User && filled($viewer->pubkey) && filled($viewer->npub) && filled($opponent->pubkey) && $opponent->pubkey !== $viewer->pubkey
+            && $season !== null && $rule1 !== [] && in_array($this->groupOf($verdict), ['list', 'trust'], true)
+            && $rule1['available'] && ! $rule1['viewer_barred'] && $rule1['viewer_rank'] >= $rule1['minimum'];
+
+        if (! $messages) {
+            return ['list' => $list, 'dm' => null];
+        }
+
+        $asks = [];
+
+        if ($rule1['opponent_barred']) {
+            $asks[] = __('Your account cannot play rated at the moment. Your page on the site shows you what is missing: :url', ['url' => route('dashboard')]);
+        } elseif ($rule1['opponent_rank'] < $rule1['minimum']) {
+            $asks[] = __('You are not Trusted yet: a member who knows you adds you as an opponent. How it works: :url', ['url' => route('settings.opponents').'#trust']);
+        }
+
+        if (in_array($relation, ['none', 'listed'], true)) {
+            $asks[] = __('Add me as an opponent: :url', ['url' => route('mining.invite', $viewer->npub)]);
+        }
+
+        if ($asks === []) {
+            return ['list' => $list, 'dm' => null];
+        }
+
+        $intro = __('Hi :name, I want to mine :season with you on TWENTY ONE Esports. This is what it still needs from you:', ['name' => $opponent->displayName(), 'season' => BadgeCopy::season($season->slug)]);
+
+        return ['list' => $list, 'dm' => $intro."\n\n".implode("\n\n", $asks)];
     }
 
     /** The names of the trust circles' anchors the verdicts name, one read. @return array<string, string> */
@@ -885,6 +935,7 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                                 @foreach ($members as $verdict)
                                     @php
                                         $card = $this->card($verdict);
+                                        $quick = $this->quickActions($verdict, $card['action']);
                                         $user = $verdict->opponent;
                                         $isSelected = $selected !== null && $selected->opponent->id === $user->id;
                                         $isOnline = $verdict->mines() && ($online[$user->id] ?? false);
@@ -916,7 +967,7 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                                             <b class="text-[13px]" data-test="wizard-card-label">{{ $card['label'] }}</b>
                                             <span class="text-xs leading-snug text-ink-2" data-test="wizard-card-fact">{{ $card['fact'] }}</span>
                                         </div>
-                                        <div class="flex min-w-0 max-md:w-full md:justify-end" data-test="wizard-way-out" data-action="{{ $card['action'] }}">
+                                        <div class="flex min-w-0 flex-wrap items-center gap-2 max-md:w-full md:justify-end" data-test="wizard-way-out" data-action="{{ $card['action'] }}">
                                             @switch ($card['action'])
                                                 @case ('start')
                                                     @if ($this->startsChallenge($user))
@@ -954,15 +1005,84 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                                                 @case ('games')
                                                     <button type="button" wire:click="change('game')" class="rv-b2 is-sm whitespace-nowrap max-md:h-11">{{ __('Games that mine') }}</button>
                                                     @break
+                                                @case ('message')
+                                                    {{-- The message below is the way out (quickActions()). --}}
+                                                    @break
                                                 @default
                                                     <span class="text-xs text-ink-3">{{ __('No way out this season') }}</span>
                                             @endswitch
+                                            {{-- Quick actions (quickActions()): the add, and a message that tells the opponent what they have to do, written in the one dialog below. --}}
+                                            @if ($quick['list'])
+                                                <livewire:opponent-button :player="$user" inline :note="false" :wire:key="'wizard-quick-add-'.$user->id" />
+                                            @endif
+                                            @if ($quick['dm'] !== null)
+                                                <button type="button" class="rv-b2 is-sm whitespace-nowrap max-md:h-11 max-md:w-full" data-test="wizard-dm" data-draft="{{ $quick['dm'] }}"
+                                                        x-on:click="$dispatch('wizard-dm', { pubkey: @js($user->pubkey), name: @js($user->displayName()), text: $el.dataset.draft })"
+                                                        aria-label="{{ __('Message :name on Nostr', ['name' => $user->displayName()]) }}">
+                                                    <x-icon name="chat" :size="14" class="shrink-0" />{{ __('Message on Nostr') }}
+                                                </button>
+                                            @endif
                                         </div>
                                         </div>
                                     </article>
                                 @endforeach
                             </div>
                         @endforeach
+
+                        @if ($verdicts !== [] && filled($viewer->pubkey))
+                            {{--
+                                The one message dialog of the cards' "Message on Nostr" (quickActions()): the Nostr bar's DM (nostrBar.js,
+                                directMessage.js; P45) with recipient and draft set at open time, editable, signed and encrypted by the
+                                viewer's own signer and sent from the browser; the server never sees the text. wire:ignore: a round trip
+                                neither closes it nor resets what is typed.
+                            --}}
+                            <div wire:ignore wire:key="wizard-dm" data-test="wizard-dm-root"
+                                 x-data="nostrBar(@js([
+                                     'me' => $viewer->pubkey,
+                                     'relays' => \App\Support\Nostr\NostrBar::browserRelays(),
+                                     'labels' => [
+                                         'signer' => \App\Support\Nostr\SignerMessages::labels(),
+                                         'failed' => __('That did not work. Please try again.'),
+                                         'dm_no_encryption' => __('Your signer cannot encrypt messages (neither NIP-44 nor NIP-04).'),
+                                         'dm_no_dm_relays' => __(':name has no relays for direct messages, and your signer has no NIP-04 to reach them otherwise.'),
+                                         'dm_no_nip44' => __("Your signer can't send private messages the modern way — update it or use one that supports NIP-44."),
+                                         'dm_empty' => __('Write a message first.'),
+                                         'dm_self' => __('That is your own key.'),
+                                     ],
+                                 ]))"
+                                 x-on:wizard-dm.window="$refs.dialog.showModal(); openDm($event.detail)">
+                                <dialog x-ref="dialog" x-on:close="close()" x-on:click.self="$refs.dialog.close()" aria-labelledby="wizard-dm-title"
+                                        class="m-auto w-[min(560px,calc(100vw-32px))] max-w-none rounded-[4px] border border-line bg-card p-0 text-ink shadow-ring backdrop:bg-black/70" data-test="wizard-dm-dialog">
+                                    <div class="flex min-w-0 flex-col gap-3 p-4 lg:p-6" data-test="wizard-dm-panel">
+                                        <div class="flex min-w-0 items-center justify-between gap-3">
+                                            <h2 id="wizard-dm-title" class="m-0 min-w-0 truncate text-[15px] font-bold" x-text="@js(__('Message to :name')).replace(':name', dmName)"></h2>
+                                            <button type="button" class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-ink-2 hover:text-ink" x-on:click="$refs.dialog.close()" aria-label="{{ __('Close') }}" data-test="wizard-dm-close"><x-icon name="close" :size="16" /></button>
+                                        </div>
+                                        <label for="wizard-dm-text" class="sr-only" x-text="@js(__('Message to :name')).replace(':name', dmName)"></label>
+                                        <textarea id="wizard-dm-text" x-ref="dmText" x-model="dmText" rows="8" maxlength="2000" data-test="wizard-dm-text"
+                                                  class="max-h-[45vh] min-h-40 w-full min-w-0 rounded-[4px] border border-edge bg-ground p-3 text-[13px] leading-normal text-ink"></textarea>
+                                        <div class="flex min-w-0 flex-wrap items-center gap-2">
+                                            <button type="button" data-test="wizard-dm-send" x-on:click="sendDm()" x-bind:disabled="dmStep === 'sending' || dmText.trim() === ''" class="rv-b disabled:opacity-60">
+                                                <x-icon name="send" :size="16" class="shrink-0" /><span x-text="dmStep === 'sending' ? @js(__('Sending…')) : @js(__('Sign and send'))">{{ __('Sign and send') }}</span>
+                                            </button>
+                                            <span class="min-w-0 grow basis-60 text-xs leading-normal text-ink-3" x-text="@js(__('Encrypted and signed by your own signer, sent from this browser to :name\'s relays. The league does not store it.')).replace(':name', dmName)"></span>
+                                        </div>
+                                        <p role="status" class="m-0 text-xs text-win" x-show="dmStep === 'sent' && dmFormat === 'nip17'" x-cloak data-test="wizard-dm-sent">{{ __('Sent, end-to-end encrypted (NIP-17).') }}</p>
+                                        {{-- P45 audit F3: the older format only after the sender agreed, and only for a recipient without a DM relay list. --}}
+                                        <div class="flex min-w-0 flex-col gap-2 rounded-[4px] bg-well px-3 py-3" x-show="dmStep === 'confirm'" x-cloak data-test="wizard-dm-confirm" role="alertdialog" aria-labelledby="wizard-dm-confirm-text">
+                                            <p id="wizard-dm-confirm-text" class="m-0 text-xs leading-normal text-ink" x-text="@js(__('Every relay asked answered, and :name has no DM relay list, so NIP-17 cannot reach them. Send it as an older NIP-04 DM? Relays then see who wrote to whom and when, not what.')).replace(':name', dmName)"></p>
+                                            <div class="flex flex-wrap gap-2">
+                                                <button type="button" data-test="wizard-dm-send-nip04" x-on:click="sendDm(true)" class="rv-b">{{ __('Send as NIP-04') }}</button>
+                                                <button type="button" class="rv-b2" x-on:click="dmStep = 'idle'; dmConfirm = ''">{{ __('Cancel') }}</button>
+                                            </div>
+                                        </div>
+                                        <p role="status" class="m-0 text-xs text-win" x-show="dmStep === 'sent' && dmFormat === 'nip04'" x-cloak data-test="wizard-dm-sent-nip04">{{ __('Sent as an older NIP-04 DM. Relays can see who wrote to whom and when, not what.') }}</p>
+                                        <p role="alert" class="m-0 text-xs text-loss" x-show="dmStep === 'unsent'" x-cloak>{{ __('Signed, but no relay took it. Please try again later.') }}</p>
+                                        <p role="alert" class="m-0 text-xs text-loss" x-show="dmError" x-text="dmError" x-cloak data-test="wizard-dm-error"></p>
+                                    </div>
+                                </dialog>
+                            </div>
+                        @endif
 
                         {{-- Without a pick the start card holds the same invite (no mutual opponent, all blocked): one button, not two. Next to a start it stands back (finding 7). --}}
                         @if ($selected !== null)

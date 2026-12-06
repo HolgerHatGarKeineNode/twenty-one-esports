@@ -9925,5 +9925,11 @@
     "Now waiting for :name": "Wartet auf :name",
     "You can mine together": "Ihr könnt schürfen",
     "Accept the request": "Anfrage annehmen",
-    "Rank :rank": "Rang :rank"
+    "Rank :rank": "Rang :rank",
+    "Message on Nostr": "Nachricht auf Nostr",
+    "Message :name on Nostr": "Nachricht an :name auf Nostr",
+    "Hi :name, I want to mine :season with you on TWENTY ONE Esports. This is what it still needs from you:": "Hi :name, ich will mit dir auf TWENTY ONE Esports :season schürfen. Dafür fehlt noch etwas von dir:",
+    "Your account cannot play rated at the moment. Your page on the site shows you what is missing: :url": "Dein Konto kann im Moment nicht gewertet spielen. Deine Seite zeigt dir, was fehlt: :url",
+    "You are not Trusted yet: a member who knows you adds you as an opponent. How it works: :url": "Du bist noch nicht Trusted: Ein Mitglied, das dich kennt, trägt dich als Gegner ein. So geht's: :url",
+    "Add me as an opponent: :url": "Trag mich als Gegner ein: :url"
 }

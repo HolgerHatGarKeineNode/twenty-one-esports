@@ -366,3 +366,75 @@ test('P5: home\'s "Mine Season 1" and the wizard\'s Nostr invite with no mutual 
         expect($reads[$key]['target']['bottom'])->toBeLessThanOrEqual($reads[$key]['fold'], "{$key}: below the fold");
     }
 });
+
+test('a blocked opponent\'s "Message on Nostr" opens the one dialog with the draft, kept through a round trip, at 390 and 1440, quiet', function () {
+    ['viewer' => $viewer] = mwBrowserLeague();
+    // "Neuling mit Rang vierzig" lists the viewer back but is below the trust minimum: his card carries the message.
+    $low = User::query()->where('name', 'Neuling mit Rang vierzig')->sole();
+    $found = [];
+    $reads = [];
+
+    foreach ([[390, 844], [1440, 900]] as [$width, $height]) {
+        $page = mwBrowserOpen($viewer, route('mining', ['game' => Blockli::SLUG, 'mode' => 'blitz'], false), $width, $height);
+        $page->evaluate('() => { window.__errors = []; performance.clearResourceTimings(); }');
+        $page->javaScriptErrors();
+        $card = '[data-test=wizard-opponent][data-npub="'.$low->npub.'"]';
+        $page->evaluate('([s]) => document.querySelector(s).scrollIntoView({ block: "center" })', [$card.' [data-test=wizard-dm]']);
+        $page->locator($card.' [data-test=wizard-dm]')->click();
+        BrowserWait::until($page, '() => document.querySelector("[data-test=wizard-dm-dialog]")?.open === true', 5_000);
+        $read = $page->evaluate(<<<'JS'
+            ([s]) => {
+                const dialog = document.querySelector('[data-test=wizard-dm-dialog]');
+                const text = document.querySelector('[data-test=wizard-dm-text]');
+                const box = dialog.getBoundingClientRect();
+                const send = document.querySelector('[data-test=wizard-dm-send]').getBoundingClientRect();
+                return {
+                    button: document.querySelector(s + ' [data-test=wizard-dm]').innerText.trim(),
+                    title: document.getElementById('wizard-dm-title').innerText.trim(),
+                    same: text.value === document.querySelector(s + ' [data-test=wizard-dm]').dataset.draft,
+                    text: text.value,
+                    focused: document.activeElement === text,
+                    box: [Math.round(box.left), Math.round(box.top), Math.round(box.right), Math.round(box.bottom)],
+                    send: [Math.round(send.height), Math.round(send.bottom)],
+                    viewport: [window.innerWidth, window.innerHeight],
+                    overflow: dialog.scrollWidth - dialog.clientWidth,
+                };
+            }
+            JS, [$card]);
+        $read['loud'] = mwBrowserLoud($page);
+
+        if (($dir = getenv('MINING_WIZARD_SHOTS')) !== false && $dir !== '') {
+            File::ensureDirectoryExists($dir);
+            $page->screenshot(false, 'mining-wizard-tmp');
+            File::move(Screenshot::path('mining-wizard-tmp'), $dir."/mining-wizard-dm-{$width}x{$height}-de-admin.png");
+        }
+
+        // A round trip neither closes the dialog nor drops what was typed (wire:ignore).
+        $page->evaluate('() => { const t = document.querySelector("[data-test=wizard-dm-text]"); t.value += " gg"; t.dispatchEvent(new Event("input")); }');
+        $page->evaluate('() => { window.__errors = []; performance.clearResourceTimings(); window.Livewire?.all().forEach((c) => c.$wire.$refresh()); }');
+        mwBrowserSettle($page);
+        $read['after round trip'] = $page->evaluate('() => [document.querySelector("[data-test=wizard-dm-dialog]").open, document.querySelector("[data-test=wizard-dm-text]").value.endsWith(" gg")]');
+        $read['loud after round trip'] = mwBrowserLoud($page);
+        $reads["{$width}x{$height}"] = $read;
+
+        $problems = array_filter([
+            'button' => $read['button'] !== 'Nachricht auf Nostr' ? $read['button'] : null,
+            'title' => $read['title'] !== 'Nachricht an Neuling mit Rang vierzig' ? $read['title'] : null,
+            'draft' => $read['same'] && str_contains($read['text'], route('settings.opponents').'#trust') ? null : $read['text'],
+            'focus' => $read['focused'] ? null : 'textarea not focused',
+            'outside' => $read['box'][0] < 0 || $read['box'][1] < 0 || $read['box'][2] > $width || $read['box'][3] > $height ? $read['box'] : null,
+            'send' => $read['send'][0] < 44 ? $read['send'] : null,
+            'overflow' => $read['overflow'] > 0 ? $read['overflow'] : null,
+            'round trip' => $read['after round trip'] !== [true, true] ? $read['after round trip'] : null,
+            'loud' => $read['loud'] ?: null,
+            'loud after round trip' => $read['loud after round trip'] ?: null,
+        ]);
+        if ($problems !== []) {
+            $found["{$width}x{$height}"] = $problems;
+        }
+    }
+
+    fwrite(STDERR, 'mining wizard dm: '.json_encode($reads, JSON_UNESCAPED_UNICODE).PHP_EOL);
+
+    expect($found)->toBe([]);
+});
