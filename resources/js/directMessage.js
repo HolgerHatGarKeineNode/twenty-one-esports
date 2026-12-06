@@ -61,6 +61,20 @@ export function readRelaysOf(relayList) {
         .map((tag) => tag[1]));
 }
 
+/**
+ * The read relays of a recipient's NIP-65 list a kind 4 may go to: the first
+ * MAX_INBOX_RELAYS, public `wss://` or configured, as the outbox hop; the list
+ * is signed by somebody else, so it never points the browser into a private
+ * network.
+ */
+export function inboxReadRelaysOf(relayList, trusted = []) {
+    const configured = new Set(normalizedRelays(trusted));
+
+    return normalizedRelays(readRelaysOf(relayList))
+        .filter((url) => configured.has(url) || isPublicWss(url))
+        .slice(0, MAX_INBOX_RELAYS);
+}
+
 /** How long the outbox hop waits for a write relay at most; a silent one leaves the `10050` unknown. */
 export const OUTBOX_LOOKUP_MS = 3000;
 
@@ -166,7 +180,7 @@ export async function routeDirectMessage({ sender, recipient, signer, relays, op
             reason: 'no_dm_relays',
             read,
             complete,
-            recipientRelays: readRelaysOf(newest(events, recipient, 10002)),
+            recipientRelays: inboxReadRelaysOf(newest(events, recipient, 10002), relays),
             ownRelays: writeRelaysOf(newest(events, sender, 10002)),
         };
     }

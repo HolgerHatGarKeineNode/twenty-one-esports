@@ -7,5 +7,5 @@
  * fails or is skipped.
  */
 test('a DM goes NIP-17 to a recipient with a DM relay list, NIP-04 only to one without, a signer without NIP-44 is refused, not downgraded, and a DM relay list only on the outbox is found', function () {
-    nodeTest('tests/js/directMessage.test.mjs', 19);
+    nodeTest('tests/js/directMessage.test.mjs', 20);
 });

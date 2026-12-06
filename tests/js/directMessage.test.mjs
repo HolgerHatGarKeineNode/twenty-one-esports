@@ -69,7 +69,7 @@ function fakeSockets(relays, sent, reqs = []) {
 }
 
 const erinDmList = signed(erinSecret, 10050, [['relay', 'wss://erin-dm.example']]);
-const erinRelayList = signed(erinSecret, 10002, [['r', 'ws://erin-inbox', 'read'], ['r', 'ws://erin-outbox', 'write']]);
+const erinRelayList = signed(erinSecret, 10002, [['r', 'wss://erin-inbox.example', 'read'], ['r', 'ws://erin-outbox', 'write']]);
 const aliceDmList = signed(aliceSecret, 10050, [['relay', 'wss://alice-dm.example']]);
 
 test('recipient with a DM relay list: NIP-17 to those relays, a copy to the sender, and erin reads it', async () => {
@@ -99,7 +99,7 @@ test('recipient without a DM relay list: NIP-04 kind 4 to their inbox, readable 
 
     assert.equal(result.format, 'nip04');
     assert.ok(sent.every((s) => s.event.kind === 4 && s.event.pubkey === alice));
-    assert.deepEqual(sent.map((s) => s.url).sort(), ['ws://erin-inbox', 'ws://lookup']);
+    assert.deepEqual(sent.map((s) => s.url).sort(), ['ws://lookup', 'wss://erin-inbox.example/']);
     assert.deepEqual(sent[0].event.tags, [['p', erin]]);
     assert.equal(nip04.decrypt(erinSecret, alice, sent[0].event.content), 'hi');
 });
@@ -395,4 +395,18 @@ test('outbox (d): the sender\'s own DM relay list is only on their write relay: 
     assert.equal(result.format, 'nip17');
     assert.deepEqual(toWhom(sent, alice).map((s) => s.url), ['wss://alice-dm.example/']);
     assert.deepEqual(reqs.filter((r) => r.url === 'wss://alice-outbox.example/').map((r) => r.filters), [[{ kinds: [10050], authors: [alice] }]]);
+});
+
+test('a kind 4 never goes to a private or plain ws:// read relay of a foreign relay list, and to five at most', async () => {
+    const crowded = signed(erinSecret, 10002, [
+        ['r', 'ws://10.0.0.5', 'read'], ['r', 'wss://localhost', 'read'], ['r', 'ws://plain.example', 'read'],
+        ...['a', 'b', 'c', 'd', 'e', 'f'].map((x) => ['r', `wss://${x}.example`, 'read']),
+    ]);
+    const sent = [];
+    const WebSocketImpl = fakeSockets({ 'ws://lookup': { events: [crowded], eose: true } }, sent);
+
+    const result = await sendDirectMessage({ sender: alice, recipient: erin, content: 'hi', signer: keySigner(aliceSecret), relays: ['ws://lookup'], allowNip04: true, options: { WebSocketImpl, timeoutMs: 200 } });
+
+    assert.equal(result.format, 'nip04');
+    assert.deepEqual(sent.map((s) => s.url).sort(), ['ws://lookup', ...['a', 'b', 'c', 'd', 'e'].map((x) => `wss://${x}.example/`)]);
 });
