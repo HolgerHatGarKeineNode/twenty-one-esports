@@ -2,8 +2,11 @@
 
 use App\Models\ChessGame;
 use App\Models\User;
+use App\Support\Chess\ChessInvites;
+use App\Support\Chess\ChessModes;
 use App\Support\Chess\ChessRuleViolation;
 use App\Support\Chess\DailyChallenges;
+use App\Support\Chess\RatedChess;
 use App\Support\Nostr\NostrKeys;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -14,14 +17,20 @@ use Livewire\Attributes\Url;
 use Livewire\Component;
 
 /*
- * Challenge a player to daily chess (ChessChallenge.dc.html). Daily chess
- * has no rated play (DailyChallenges), so every game is casual: "Rated" is
- * shown disabled with that reason and the way to the season's live chess
- * (plan "Season vs. Casual", P3), the trust
- * column and the Elo stakes of the design are left out. A live game with a
- * friend stays in the lobby ("invite a friend who is online"), one card per
- * live mode of the registry (rapid 10+5 and blitz 5+3, plan "Schach Rapid und
- * Clan", P3); Bullet is "soon" as in the design.
+ * Challenge a player (ChessChallenge.dc.html): daily chess, or a live game
+ * (rapid 10+5, blitz 5+3) with a player who is online and looking to play,
+ * one card per mode of the registry; Bullet is "soon" as in the design. A
+ * daily challenge goes through DailyChallenges, a live one is an invite of
+ * the lobby's flow (ChessInvites), accepted there.
+ *
+ * Casual or ":season (rated)" (plan "mining wizard", P4), as the board games'
+ * correspondence form: `?to=<npub>&mode=<blitz|rapid|correspondence>&rated=1`
+ * (RatedChess::challengeUrl(), the wizard's link). Rated is preselected when
+ * the picked pair can play rated now; asked for in the link it stays picked
+ * for a pair that cannot, so the page shows why (the "list each other"
+ * notice with the add) and "Challenge casual instead". Disabled with the
+ * reason while rated chess in the mode is closed for this player. The send
+ * and the accept check again (RatedChess::challengeRefusal()).
  *
  * The player search sits in the island `players` (performance plan P7): a
  * keystroke renders the list only, not the page. Picking a player renders
@@ -36,17 +45,89 @@ new #[Title('Challenge')] #[Layout('layouts::app', ['section' => 'chess'])] clas
     #[Url(as: 'to')]
     public string $to = '';
 
+    /** correspondence (daily), or a live mode of the registry. */
+    #[Url(as: 'mode')]
+    public string $mode = ChessGame::CORRESPONDENCE;
+
+    #[Url(as: 'rated')]
+    public bool $rated = false;
+
     public string $color = 'random';
 
     public string $message = '';
 
     public string $error = '';
 
+    public function mount(): void
+    {
+        $this->mode = in_array($this->mode, ChessModes::all(), true) ? $this->mode : ChessGame::CORRESPONDENCE;
+        $this->preselectRated(asked: $this->rated);
+    }
+
     public function pick(int $id): void
     {
         $this->to = (string) $id;
         $this->error = '';
-        unset($this->opponent);
+        unset($this->opponent, $this->ratedRefusal);
+        $this->preselectRated();
+    }
+
+    public function updatedMode(): void
+    {
+        $this->mode = in_array($this->mode, ChessModes::all(), true) ? $this->mode : ChessGame::CORRESPONDENCE;
+        $this->error = '';
+        unset($this->ratedRefusal, $this->live);
+        $this->preselectRated(asked: $this->rated);
+    }
+
+    /**
+     * Rated when the picked pair can play rated now; asked for (the link,
+     * or rated picked before a mode change), it stays picked for a pair
+     * that cannot, so the page says why. Never while rated chess in this
+     * mode is closed for this player: that choice is disabled.
+     */
+    private function preselectRated(bool $asked = false): void
+    {
+        $refusal = $this->ratedRefusal;
+        $ownRefused = ($refusal['reason'] ?? null) === 'rated_unavailable';
+
+        $this->rated = $this->ratedOffered && ! $ownRefused && ($asked || ($this->opponent !== null && $refusal === null));
+    }
+
+    /** Whether the page offers rated challenges at all (`esports.chess.rated_queue`). */
+    #[Computed]
+    public function ratedOffered(): bool
+    {
+        return RatedChess::offered();
+    }
+
+    /**
+     * Why this player cannot challenge the picked opponent to rated chess in
+     * this mode now, or null (RatedChess::challengeRefusal()); without an
+     * opponent only the player's own refusal.
+     *
+     * @return array{reason: string, message: string, kind?: string, code?: string}|null
+     */
+    #[Computed]
+    public function ratedRefusal(): ?array
+    {
+        $user = $this->user();
+        $rated = app(RatedChess::class);
+
+        if ($this->opponent === null) {
+            $own = $rated->reason($user, $this->mode);
+
+            return $own === null ? null : ['reason' => 'rated_unavailable', 'message' => $own['message'], 'kind' => $own['kind']];
+        }
+
+        return $rated->challengeRefusal($user, $this->opponent, $this->mode);
+    }
+
+    /** Whether the picked mode is played live (an invite) rather than daily (a challenge). */
+    #[Computed]
+    public function live(): bool
+    {
+        return ChessModes::isLive($this->mode);
     }
 
     public function send(): void
@@ -54,6 +135,7 @@ new #[Title('Challenge')] #[Layout('layouts::app', ['section' => 'chess'])] clas
         $this->validate([
             'color' => ['required', 'in:'.implode(',', DailyChallenges::COLORS)],
             'message' => ['nullable', 'string', 'max:140'],
+            'mode' => ['required', 'in:'.implode(',', ChessModes::all())],
         ]);
 
         $opponent = $this->opponent;
@@ -65,9 +147,19 @@ new #[Title('Challenge')] #[Layout('layouts::app', ['section' => 'chess'])] clas
         }
 
         try {
-            $challenge = app(DailyChallenges::class)->challenge($this->user(), $opponent, $this->color, $this->message);
+            if ($this->live) {
+                // A live game: an invite of the lobby's flow, which the other player accepts there.
+                $invite = app(ChessInvites::class)->invite($this->user(), $opponent, $this->mode, $this->rated);
+            } else {
+                $challenge = app(DailyChallenges::class)->challenge($this->user(), $opponent, $this->color, $this->message, $this->rated);
+            }
         } catch (ChessRuleViolation $violation) {
+            unset($this->ratedRefusal);
             $this->error = match ($violation->reason) {
+                'rated_unavailable', 'rated_pair', 'rated_limit', 'not_looking' => $violation->getMessage(),
+                'invite_self' => __('You cannot challenge yourself.'),
+                'already_playing' => __('You are in a live game. One live game at a time: finish it first.'),
+                'casual_playing' => __('Finish your casual 1v1 first.'),
                 'challenge_self' => __('You cannot challenge yourself.'),
                 'challenge_open' => __('There is already an open challenge between the two of you.'),
                 'cup_match_first' => __('Your cup match comes first.'),
@@ -80,6 +172,19 @@ new #[Title('Challenge')] #[Layout('layouts::app', ['section' => 'chess'])] clas
                 ]),
                 default => __('That did not work, please try again.'),
             };
+
+            return;
+        }
+
+        if (isset($invite)) {
+            // The other player was searching: the game has started already.
+            if ($invite->game !== null) {
+                $this->redirectRoute('games.show', ['game' => $invite->game]);
+
+                return;
+            }
+
+            $this->redirectRoute('chess.lobby');
 
             return;
         }
@@ -151,6 +256,13 @@ new #[Title('Challenge')] #[Layout('layouts::app', ['section' => 'chess'])] clas
     $ratings = \App\Support\Rating\Ratings::shownForUsers([$opponent?->id], 'chess', 'correspondence');
     $hours = (int) config('esports.chess.challenge_hours');
     $colorLabel = ['random' => __('Random'), 'white' => __('White'), 'black' => __('Black')];
+    $live = $this->live;
+    $ratedRefusal = $this->ratedOffered ? $this->ratedRefusal : null;
+    $ownRefusal = ($ratedRefusal['reason'] ?? null) === 'rated_unavailable';
+    $seasonName = ($liveSeason = \App\Support\Series\Ladders::season()) === null ? __('Season') : \App\Support\Badges\BadgeCopy::season($liveSeason);
+    $ratedNow = $rated && $this->ratedOffered;
+    $modeLabel = $live ? \App\Support\Chess\ChessModes::label($mode) : __('Daily chess (1 move/day)');
+    $inviteMinutes = max(1, intdiv((int) config('esports.chess.invite_seconds'), 60));
 @endphp
 
 <div class="flex grow flex-col gap-5 px-4 pb-8 lg:mx-auto lg:w-full lg:max-w-[1232px] lg:px-4 lg:pb-10" data-test="chess-challenge">
@@ -198,7 +310,9 @@ new #[Title('Challenge')] #[Layout('layouts::app', ['section' => 'chess'])] clas
                         <p class="m-0 px-3 py-3 text-[13px] text-ink-2">{{ __('No player found.') }}</p>
                     @endforelse
                 </div>
-                <p class="m-0 text-xs leading-normal text-ink-3">{{ __('Until Block 0 every game is casual: you can challenge anyone, no connection needed.') }}</p>
+                @if (\App\Support\SeasonChain\Seasons::live() === null)
+                    <p class="m-0 text-xs leading-normal text-ink-3">{{ __('Until Block 0 every game is casual: you can challenge anyone, no connection needed.') }}</p>
+                @endif
                 @error('to')<p class="m-0 text-[13px] text-loss" role="alert">{{ $message }}</p>@enderror
                 @endisland
             </section>
@@ -206,14 +320,17 @@ new #[Title('Challenge')] #[Layout('layouts::app', ['section' => 'chess'])] clas
             {{-- Time control --}}
             <section aria-labelledby="tc-h" class="flex flex-col gap-3 rounded-lg bg-card px-4 py-5 lg:px-6">
                 <h2 id="tc-h" class="m-0 text-[15px] font-bold">{{ __('Time control') }}</h2>
-                <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                    <span role="radio" aria-checked="true" class="flex flex-col gap-1.5 rounded-lg bg-ground px-4 py-3.5 shadow-[inset_0_0_0_2px_#F7931A]">
+                <div role="radiogroup" aria-labelledby="tc-h" class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                    <button type="button" role="radio" wire:click="$set('mode', 'correspondence')" aria-checked="{{ $live ? 'false' : 'true' }}" data-test="challenge-daily"
+                            @class(['flex cursor-pointer flex-col gap-1.5 rounded-lg bg-ground px-4 py-3.5 text-left text-ink', 'shadow-[inset_0_0_0_2px_#F7931A]' => ! $live, 'shadow-ring' => $live])>
                         <b class="font-display text-xl">1/day</b><span class="text-[13px]">{{ __('Daily chess') }}</span><span class="text-xs leading-normal text-ink-2">{{ __('1 move per day, at your pace') }}</span>
-                    </span>
+                    </button>
+                    {{-- A live game (plan "mining wizard", P4): an invite of the lobby's flow to a player who is online and looking to play. --}}
                     @foreach (\App\Support\Chess\ChessModes::live() as $liveMode)
-                        <a href="{{ route('chess.lobby') }}#{{ $liveMode }}" class="flex flex-col gap-1.5 rounded-lg bg-ground px-4 py-3.5 text-ink shadow-ring hover:text-ink" data-test="challenge-live-{{ $liveMode }}">
-                            <span class="flex items-baseline justify-between"><b class="font-display text-xl">{{ \App\Support\Chess\ChessModes::clock($liveMode) }}</b><span class="text-[11px] text-ink-2">{{ __('friend') }}</span></span><span class="text-[13px]">{{ \App\Support\Chess\ChessModes::short($liveMode) }}</span><span class="text-xs leading-normal text-ink-2">{{ __('invite a friend who is online now') }}</span>
-                        </a>
+                        <button type="button" role="radio" wire:key="tc-{{ $liveMode }}" wire:click="$set('mode', '{{ $liveMode }}')" aria-checked="{{ $mode === $liveMode ? 'true' : 'false' }}" data-test="challenge-live-{{ $liveMode }}"
+                                @class(['flex cursor-pointer flex-col gap-1.5 rounded-lg bg-ground px-4 py-3.5 text-left text-ink', 'shadow-[inset_0_0_0_2px_#F7931A]' => $mode === $liveMode, 'shadow-ring' => $mode !== $liveMode])>
+                            <span class="flex items-baseline justify-between"><b class="font-display text-xl">{{ \App\Support\Chess\ChessModes::clock($liveMode) }}</b><span class="text-[11px] text-ink-2">{{ __('live') }}</span></span><span class="text-[13px]">{{ \App\Support\Chess\ChessModes::short($liveMode) }}</span><span class="text-xs leading-normal text-ink-2">{{ __('with a player online now') }}</span>
+                        </button>
                     @endforeach
                     @foreach ([['1+0', __('Bullet'), __('1 minute, no increment')]] as [$tc, $name, $text])
                         <span role="radio" aria-checked="false" aria-disabled="true" class="flex flex-col gap-1.5 rounded-lg bg-ground px-4 py-3.5 text-ink-3 shadow-ring">
@@ -227,33 +344,67 @@ new #[Title('Challenge')] #[Layout('layouts::app', ['section' => 'chess'])] clas
             <section class="grid grid-cols-1 gap-5 rounded-lg bg-card px-4 py-5 lg:grid-cols-2 lg:px-6">
                 <div class="flex flex-col gap-3">
                     <h2 id="col-h" class="m-0 text-[15px] font-bold">{{ __('Your color') }}</h2>
-                    <div role="radiogroup" aria-labelledby="col-h" class="grid grid-cols-3 gap-2">
-                        @foreach ($colorLabel as $value => $label)
-                            <button type="button" role="radio" wire:click="$set('color', '{{ $value }}')" aria-checked="{{ $color === $value ? 'true' : 'false' }}" data-test="color-{{ $value }}"
-                                    @class(['h-12 cursor-pointer rounded-md border bg-ground text-[13px] text-ink', 'border-btc' => $color === $value, 'border-line' => $color !== $value])>{{ $label }}</button>
-                        @endforeach
-                    </div>
+                    @if ($live)
+                        {{-- A live invite draws the colours, as every invite from the lobby. --}}
+                        <p class="m-0 text-[13px] leading-normal text-ink-2" data-test="color-live">{{ __('Colours are drawn at random when the game starts.') }}</p>
+                    @else
+                        <div role="radiogroup" aria-labelledby="col-h" class="grid grid-cols-3 gap-2">
+                            @foreach ($colorLabel as $value => $label)
+                                <button type="button" role="radio" wire:click="$set('color', '{{ $value }}')" aria-checked="{{ $color === $value ? 'true' : 'false' }}" data-test="color-{{ $value }}"
+                                        @class(['h-12 cursor-pointer rounded-md border bg-ground text-[13px] text-ink', 'border-btc' => $color === $value, 'border-line' => $color !== $value])>{{ $label }}</button>
+                            @endforeach
+                        </div>
+                    @endif
                 </div>
-                <div class="flex flex-col gap-3">
+                <div class="flex flex-col gap-3" data-test="challenge-rated" data-rated-open="{{ $this->ratedOffered && ! $ownRefusal ? 'true' : 'false' }}">
                     <h2 id="gt-h" class="m-0 text-[15px] font-bold">{{ __('Game type') }}</h2>
-                    <div role="radiogroup" aria-labelledby="gt-h" class="grid grid-cols-2 gap-1 rounded-lg bg-ground p-1 shadow-ring">
-                        <span role="radio" aria-checked="true" class="flex flex-col gap-0.5 rounded-md bg-raised px-3.5 py-2 shadow-[inset_0_-2px_0_#F7931A]"><b class="text-[13px] text-btc-hi">{{ __('Casual') }}</b><span class="text-[11px] text-ink-2">{{ __('casual Elo only') }}</span></span>
-                        <span role="radio" aria-checked="false" aria-disabled="true" class="flex flex-col gap-0.5 px-3.5 py-2 opacity-60"><b class="text-[13px]">{{ __('Rated') }}</b><span class="text-[11px] text-ink-2" data-test="daily-rated-state">{{ __('not offered yet') }}</span></span>
-                    </div>
-                    <p class="m-0 text-xs leading-normal text-ink-2">{{ __('A casual game moves only the casual Elo: no rank, Block Height or Clan Hashrate.') }}</p>
-                    {{-- Plan "Season vs. Casual", P3: daily chess has no rated play at all (DailyChallenges sends casual challenges only), so it stays casual for every pair, and says where the season is played. --}}
-                    <p class="m-0 text-xs leading-normal text-ink-2" data-test="daily-rated-why">{{ __('Rated daily chess is not offered yet. :season chess is played live in the lobby, rapid or blitz.', ['season' => ($liveSeason = \App\Support\Series\Ladders::season()) === null ? __('Season') : \App\Support\Badges\BadgeCopy::season($liveSeason)]) }}
-                        <a href="{{ route('chess.lobby') }}" class="rv-lk inline-flex min-h-6 items-center font-bold whitespace-nowrap">{{ __('Chess lobby') }}</a></p>
+                    @if ($this->ratedOffered)
+                        {{-- Plan "mining wizard", P4: rated as the rated queue, disabled with the reason while it is closed for this player in this mode. --}}
+                        <div role="radiogroup" aria-labelledby="gt-h" class="grid grid-cols-2 gap-2">
+                            <button type="button" role="radio" wire:click="$set('rated', false)" aria-checked="{{ $rated ? 'false' : 'true' }}" data-test="type-casual"
+                                    @class(['h-11 cursor-pointer rounded-md border bg-ground text-[13px] text-ink', 'border-btc' => ! $rated, 'border-line' => $rated])>{{ __('Casual') }}</button>
+                            <button type="button" role="radio" wire:click="$set('rated', true)" aria-checked="{{ $rated ? 'true' : 'false' }}" @disabled($ownRefusal) data-test="type-rated"
+                                    @class(['h-11 cursor-pointer rounded-md border bg-ground text-[13px] text-ink whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50', 'border-btc' => $rated, 'border-line' => ! $rated])>{{ __(':season (rated)', ['season' => $seasonName]) }}</button>
+                        </div>
+                        <p class="m-0 text-xs leading-normal text-ink-2" data-test="rated-why">{{ match (true) {
+                            $ratedRefusal !== null => $ratedRefusal['message'],
+                            $opponent !== null => __('You and :name can play rated: a win counts for the ladder and can mine a season block.', ['name' => $opponent->displayName()]),
+                            default => __('Rated needs a Trusted player you list each other with. A win can mine a season block.'),
+                        } }}
+                            @if (! $ownRefusal && ($opponent === null || ($ratedRefusal['code'] ?? null) === \App\Support\SeasonChain\RatedTrustGate::NOT_CONNECTED))
+                                <a href="{{ route('settings.opponents') }}" class="text-ink underline underline-offset-2 hover:text-btc-hi" data-test="rated-why-opponents">{{ __('Your opponents') }}</a>
+                            @endif
+                        </p>
+                        @if ($rated && $opponent && $ratedRefusal !== null && ! $ownRefusal)
+                            @if (($ratedRefusal['code'] ?? null) === \App\Support\SeasonChain\RatedTrustGate::NOT_CONNECTED)
+                                <x-opponents.needs-mutual :players="[$opponent]" :heading="__('You and :name do not list each other as opponents yet, so this challenge cannot be rated.', ['name' => $opponent->displayName()])">
+                                    <x-button variant="quiet" wire:click="$set('rated', false)" data-test="needs-mutual-casual">{{ __('Challenge casual instead') }}</x-button>
+                                </x-opponents.needs-mutual>
+                            @else
+                                <div class="flex flex-col gap-3 rounded-md bg-toast-challenge p-4 shadow-ring-btc" data-test="rated-refused">
+                                    <p class="m-0 max-w-[68ch] text-[13px] leading-normal font-bold text-ink">{{ $ratedRefusal['message'] }}</p>
+                                    <div><x-button variant="quiet" wire:click="$set('rated', false)" data-test="rated-refused-casual">{{ __('Challenge casual instead') }}</x-button></div>
+                                </div>
+                            @endif
+                        @endif
+                    @else
+                        <p class="m-0 text-[13px] leading-normal text-ink-2" data-test="rated-closed">{{ __('Rated chess is not open yet. Rapid and blitz games are casual for now.') }}</p>
+                    @endif
+                    @unless ($ratedNow)
+                        <p class="m-0 text-xs leading-normal text-ink-2">{{ __('A casual game moves only the casual Elo: no rank, Block Height or Clan Hashrate.') }}</p>
+                    @endunless
                 </div>
             </section>
 
-            {{-- Message --}}
+            {{-- Message: a daily challenge carries one, a live invite does not. --}}
+            @unless ($live)
             <section aria-labelledby="msg-h" class="flex flex-col gap-3 rounded-lg bg-card px-4 py-5 lg:px-6">
                 <span class="flex flex-wrap items-baseline justify-between gap-2"><h2 id="msg-h" class="m-0 text-[15px] font-bold"><label for="challenge-message">{{ __('Message') }}</label></h2><span class="text-xs text-ink-2">{{ __('optional, up to 140 characters') }}</span></span>
                 <textarea id="challenge-message" wire:model="message" maxlength="140" rows="2" data-test="challenge-message"
                           class="w-full resize-none rounded-lg border border-edge bg-ground px-3.5 py-3 text-sm text-ink placeholder:text-ink-3"></textarea>
                 @error('message')<p class="m-0 text-[13px] text-loss" role="alert">{{ $message }}</p>@enderror
             </section>
+            @endunless
 
             {{-- Invite by link (P6b): the shared module, open, with the colour picked above --}}
             <div id="invite-by-link" data-test="invite-by-link">
@@ -276,12 +427,18 @@ new #[Title('Challenge')] #[Layout('layouts::app', ['section' => 'chess'])] clas
             @endif
 
             <div class="flex flex-col">
-                @foreach ([[__('Time control'), __('Daily chess (1 move/day)')], [__('Color'), $colorLabel[$color] ?? $color], [__('Game type'), __('Casual')], [__('Open until'), __(':hours h after sending', ['hours' => $hours])], [__('At stake'), __('nothing, casual')]] as [$key, $value])
+                @foreach ([
+                    [__('Time control'), $modeLabel],
+                    [__('Color'), $live ? __('Random') : ($colorLabel[$color] ?? $color)],
+                    [__('Game type'), $ratedNow ? __(':season (rated)', ['season' => $seasonName]) : __('Casual')],
+                    [__('Open until'), $live ? __(':minutes min after sending', ['minutes' => $inviteMinutes]) : __(':hours h after sending', ['hours' => $hours])],
+                    [__('At stake'), $ratedNow ? __('rated Elo and a season block') : __('nothing, casual')],
+                ] as [$key, $value])
                     <div class="flex h-10 items-center justify-between gap-3 border-b border-hairline text-[13px]"><span class="text-ink-2">{{ $key }}</span><span class="text-right">{{ $value }}</span></div>
                 @endforeach
             </div>
 
-            @php($openWithOpponent = $opponent ? $this->openChallenges->get($opponent->id) : null)
+            @php($openWithOpponent = $opponent && ! $live ? $this->openChallenges->get($opponent->id) : null)
             @if ($openWithOpponent)
                 <div class="flex flex-col gap-2 rounded-md bg-btc-press px-4 py-3 text-[13px] leading-normal" data-test="open-challenge-notice">
                     <b class="text-btc-hi">{{ $openWithOpponent->challenger_id === $me->id ? __('You already challenged :name.', ['name' => $opponent->displayName()]) : __(':name already challenged you.', ['name' => $opponent->displayName()]) }}</b>
@@ -300,11 +457,15 @@ new #[Title('Challenge')] #[Layout('layouts::app', ['section' => 'chess'])] clas
             @if ($error)<p class="m-0 text-[13px] text-loss" role="alert">{{ $error }}</p>@endif
             @unless ($openWithOpponent)
             <span class="text-xs leading-normal text-ink-2">
+                @if ($live)
+                    {{ __('The other player must be online and looking to play, and accepts in the chess lobby within :minutes min.', ['minutes' => $inviteMinutes]) }}
+                @else
                 {{ $opponent ? __(':name has :hours h to accept. You can withdraw the challenge while it is open.', ['name' => $opponent->displayName(), 'hours' => $hours]) : __('The other player has :hours h to accept.', ['hours' => $hours]) }}
+                @endif
             </span>
             @endunless
             <x-proof toggle="show" class="border-0 bg-proof-fill shadow-[inset_0_0_0_1px_var(--color-proof-ring)]" :rows="[
-                [__('Record'), __('a casual challenge stays with the league (no kind 2150)')],
+                [__('Record'), $ratedNow ? __('a rated game is signed by the league and attested to the season chain') : __('a casual challenge stays with the league (no kind 2150)')],
                 [__('Moves'), __('checked by the league server, one by one, and not published')],
                 [__('From'), $me->shortNpub()],
                 [__('To'), $opponent ? $opponent->shortNpub().' ('.$opponent->displayName().')' : '–'],

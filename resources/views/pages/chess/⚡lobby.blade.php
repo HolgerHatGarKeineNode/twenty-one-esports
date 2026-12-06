@@ -363,6 +363,49 @@ new #[Layout('layouts::app', ['section' => 'chess', 'realtime' => true, 'scripts
         $this->attempt(fn (User $user) => $this->goTo(app(ChessInvites::class)->accept(ChessInvite::query()->findOrFail($inviteId), $user)));
     }
 
+    /**
+     * A rated invite the two cannot play rated any more (plan "mining
+     * wizard", P4): accepted as a casual game instead.
+     */
+    public function acceptInviteCasual(int $inviteId): void
+    {
+        $this->attempt(fn (User $user) => $this->goTo(app(ChessInvites::class)->accept(ChessInvite::query()->findOrFail($inviteId), $user, casual: true)));
+    }
+
+    /** The inviter's way out of a rated invite that cannot be rated now: the same invite, casual (it replaces the open one). */
+    public function inviteCasualInstead(): void
+    {
+        $this->attempt(function (User $user): void {
+            $invite = app(ChessInvites::class)->outgoing($user);
+
+            if ($invite !== null) {
+                $this->goTo(app(ChessInvites::class)->invite($user, $invite->invitee, $invite->mode)->game);
+            }
+        });
+    }
+
+    /**
+     * Why each open rated invite, sent or received, cannot start rated now,
+     * keyed by invite id (RatedChess::challengeRefusal(), the accept's own
+     * check): both sides see the reason and the casual way out.
+     *
+     * @return array<int, string>
+     */
+    #[Computed]
+    public function ratedInviteRefusals(): array
+    {
+        $refusals = [];
+        $rated = app(RatedChess::class);
+
+        foreach ([...$this->incoming->all(), $this->outgoing] as $invite) {
+            if ($invite instanceof ChessInvite && $invite->rated && ($refusal = $rated->challengeRefusal($invite->inviter, $invite->invitee, $invite->mode)) !== null) {
+                $refusals[$invite->id] = $refusal['message'];
+            }
+        }
+
+        return $refusals;
+    }
+
     public function declineInvite(int $inviteId): void
     {
         $this->attempt(fn (User $user) => app(ChessInvites::class)->close(ChessInvite::query()->findOrFail($inviteId), $user));
@@ -654,7 +697,7 @@ new #[Layout('layouts::app', ['section' => 'chess', 'realtime' => true, 'scripts
                 'accept_while_playing' => __('You are in a live game. One live game at a time: finish it, then accept the invite.'),
                 'challenge_closed' => __('That challenge is no longer open.'),
                 'invite_self' => __('You cannot invite yourself.'),
-                'rated_not_open', 'not_looking' => $violation->getMessage(),
+                'rated_not_open', 'not_looking', 'rated_unavailable', 'rated_pair', 'rated_limit' => $violation->getMessage(),
                 'casual_playing' => __('Finish your casual 1v1 first.'),
                 // The casual lock (user, 2026-10-03): the banner above links the cup match.
                 'cup_match_first' => __('Your cup match comes first.'),
@@ -667,7 +710,7 @@ new #[Layout('layouts::app', ['section' => 'chess', 'realtime' => true, 'scripts
             };
         }
 
-        unset($this->entry, $this->outgoing, $this->incoming, $this->activeGame, $this->searchingByMode, $this->switchHint);
+        unset($this->entry, $this->outgoing, $this->incoming, $this->activeGame, $this->searchingByMode, $this->switchHint, $this->ratedInviteRefusals);
     }
 
     private function goTo(?ChessGame $game): void
@@ -712,12 +755,20 @@ new #[Layout('layouts::app', ['section' => 'chess', 'realtime' => true, 'scripts
                         <x-player-link :user="$invite->inviter" class="shrink-0"><x-avatar :user="$invite->inviter" :size="40" class="rounded-[4px]" /></x-player-link>
                         <span class="flex min-w-0 flex-col gap-0.5">
                             <b class="text-[15px] wrap-anywhere">{{ __(':name invites you', ['name' => $invite->inviter->displayName()]) }}</b>
-                            <span class="text-xs text-ink-2" data-test="incoming-invite-mode">{{ __(':mode · Casual · colours drawn at random', ['mode' => ChessModes::label($invite->mode)]) }}</span>
+                            <span class="text-xs text-ink-2" data-test="incoming-invite-mode">{{ $invite->rated ? __(':mode · Rated · colours drawn at random', ['mode' => ChessModes::label($invite->mode)]) : __(':mode · Casual · colours drawn at random', ['mode' => ChessModes::label($invite->mode)]) }}</span>
+                            {{-- A rated invite the two cannot play rated now (plan "mining wizard", P4): the reason, and casual as the way out. --}}
+                            @if ($refusal = $this->ratedInviteRefusals[$invite->id] ?? null)
+                                <span class="text-xs leading-normal text-loss" data-test="incoming-invite-refused">{{ $refusal }}</span>
+                            @endif
                         </span>
                     </span>
                     <span class="grid grid-cols-2 gap-2 lg:flex">
                         <x-button variant="quiet" wire:click="declineInvite({{ $invite->id }})" data-test="decline-invite">{{ __('Decline') }}</x-button>
-                        <x-button icon="shield-check" wire:click="acceptInvite({{ $invite->id }})" data-test="accept-invite">{{ __('Accept') }}</x-button>
+                        @if (isset($this->ratedInviteRefusals[$invite->id]))
+                            <x-button icon="shield-check" wire:click="acceptInviteCasual({{ $invite->id }})" data-test="accept-invite-casual">{{ __('Accept casual') }}</x-button>
+                        @else
+                            <x-button icon="shield-check" wire:click="acceptInvite({{ $invite->id }})" data-test="accept-invite">{{ __('Accept') }}</x-button>
+                        @endif
                     </span>
                 </div>
             @endforeach

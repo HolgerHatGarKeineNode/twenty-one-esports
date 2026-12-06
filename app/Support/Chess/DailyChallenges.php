@@ -8,6 +8,7 @@ use App\Models\ChessGame;
 use App\Models\User;
 use App\Support\Moderation\SiteModeration;
 use App\Support\Notifications\ChessNotifications;
+use App\Support\SeasonChain\RatedTrustGate;
 use App\Support\Tournaments\CupMatchNow;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -19,7 +20,13 @@ use Illuminate\Support\Facades\RateLimiter;
  * within `esports.chess.challenge_hours`, the challenger may withdraw while
  * it is open. Accepting starts a daily game with the chosen colours.
  *
- * Casual until Elo exists (P7): league data only, no 2150/2151 on Nostr.
+ * Casual by default: league data only, no 2150/2151 on Nostr. A rated
+ * challenge (plan "mining wizard", P4) asks what the rated queue asks
+ * (RatedChess::challengeRefusal(): rated chess open in correspondence, two
+ * Trusted players who list each other, the daily pairing limit): refused
+ * when sent if the two cannot play rated now, and checked again at the
+ * accept, which pins the gate and the clans. A pair that no longer passes
+ * then cannot accept it rated, and the challenge stays open meanwhile.
  *
  * A challenge reaches the challenged player's Nostr inbox by default, so a
  * player may send only so many per day, in total and to the same player
@@ -37,14 +44,14 @@ final class DailyChallenges
 {
     public const COLORS = ['random', 'white', 'black'];
 
-    public function __construct(private ChessGameService $games, private ChessNotifications $notifications) {}
+    public function __construct(private ChessGameService $games, private ChessNotifications $notifications, private RatedChess $ratedChess) {}
 
     /**
      * @param  string  $color  the challenger's colour: random, white or black (checked here, it comes from a form)
      *
      * @throws ChessRuleViolation
      */
-    public function challenge(User $challenger, User $challenged, string $color = 'random', ?string $message = null): ChessChallenge
+    public function challenge(User $challenger, User $challenged, string $color = 'random', ?string $message = null, bool $rated = false): ChessChallenge
     {
         if ($challenger->is($challenged)) {
             throw new ChessRuleViolation('challenge_self');
@@ -68,6 +75,10 @@ final class DailyChallenges
         // The casual lock (user, 2026-10-03): an open cup match in a running round comes first.
         if (($cup = CupMatchNow::refusal($challenger, $challenged)) !== null) {
             throw new ChessRuleViolation($cup['reason'], $cup['message']);
+        }
+
+        if ($rated && ($refusal = $this->ratedChess->challengeRefusal($challenger, $challenged, ChessGame::CORRESPONDENCE)) !== null) {
+            throw new ChessRuleViolation($refusal['reason'], $refusal['message']);
         }
 
         $open = ChessChallenge::query()
@@ -102,6 +113,7 @@ final class DailyChallenges
             'challenged_id' => $challenged->id,
             'mode' => ChessGame::CORRESPONDENCE,
             'color' => $color,
+            'rated' => $rated,
             'message' => $message === '' ? null : $message,
             'status' => ChessInviteStatus::Pending,
             'expires_at' => now()->addHours((int) config('esports.chess.challenge_hours')),
@@ -163,7 +175,24 @@ final class DailyChallenges
             };
 
             [$white, $black] = $challengerWhite ? [$challenge->challenger, $challenged] : [$challenged, $challenge->challenger];
-            $game = $this->games->start($white, $black, ChessGame::CORRESPONDENCE);
+            $gate = null;
+
+            if ($challenge->rated) {
+                // The accept is the pairing: the gate is read and pinned now, never taken from the challenge.
+                if (($refusal = $this->ratedChess->challengeRefusal($challenge->challenger, $challenged, ChessGame::CORRESPONDENCE)) !== null) {
+                    throw new ChessRuleViolation($refusal['reason'], $refusal['message']);
+                }
+
+                $gate = $this->ratedChess->pin($white, $black)
+                    ?? throw new ChessRuleViolation('rated_pair', RatedChess::pairMessage(RatedTrustGate::NOT_CONNECTED, $white, $black));
+            }
+
+            $game = $this->games->start($white, $black, ChessGame::CORRESPONDENCE, ratedGate: $gate);
+
+            // A rated challenge whose ladder closed in between would start casual: refuse instead (rolls back).
+            if ($challenge->rated && ! $game->rated) {
+                throw new ChessRuleViolation('rated_unavailable', __('Rated chess is not open in this mode right now.'));
+            }
 
             $challenge->forceFill(['status' => ChessInviteStatus::Accepted, 'chess_game_id' => $game->id])->save();
             $this->notifications->gameStarted($game, $challenge->challenger);

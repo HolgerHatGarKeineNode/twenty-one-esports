@@ -9760,5 +9760,19 @@
     "all at once: every game starts right away": "alle gleichzeitig: jede Partie startet sofort",
     "round by round: the next game once both players are done with their earlier ones": "Runde für Runde: die nächste Partie, sobald beide Spieler ihre früheren beendet haben",
     "Blockfill and TMNF open a new week every Monday 00:00 Berlin by themselves: TMNF takes the next track in order, Blockfill draws new rules that stay playable. Change a week’s settings before it starts if you like; within the hour it is approved again with them.": "Blockfill und TMNF öffnen jeden Montag um 00:00 Uhr Berliner Zeit von selbst eine neue Woche: TMNF nimmt die nächste Strecke der Reihe nach, Blockfill lost neue Regeln aus, die spielbar bleiben. Ändere die Einstellungen einer Woche vor ihrem Start, wenn du willst; innerhalb einer Stunde wird sie damit wieder freigegeben.",
-    "Approved automatically.": "Automatisch freigegeben."
+    "Approved automatically.": "Automatisch freigegeben.",
+    "You two played as many rated chess games today as a day allows. Again tomorrow.": "Ihr habt heute so viele gewertete Schachpartien gespielt, wie ein Tag erlaubt. Morgen wieder.",
+    "Rated chess needs both players to list each other as opponents.": "Gewertetes Schach braucht zwei Spieler, die sich gegenseitig als Gegner führen.",
+    "Rated chess needs both players to be Trusted (trust rank :minimum or more).": "Gewertetes Schach braucht zwei Trusted-Spieler (Trust-Rang :minimum oder mehr).",
+    "Rated chess is not open in this mode right now.": "Gewertetes Schach ist in diesem Modus gerade nicht offen.",
+    "You are in a live game. One live game at a time: finish it first.": "Du spielst eine Live-Partie. Eine Live-Partie nach der anderen: Beende sie zuerst.",
+    "with a player online now": "mit einem Spieler, der gerade online ist",
+    "Colours are drawn at random when the game starts.": "Die Farben werden beim Start zufällig gelost.",
+    ":minutes min after sending": ":minutes Min. nach dem Senden",
+    "rated Elo and a season block": "gewertetes Elo und ein Season-Block",
+    "The other player must be online and looking to play, and accepts in the chess lobby within :minutes min.": "Der andere Spieler muss online sein und spielen wollen; er nimmt in der Schach-Lobby innerhalb von :minutes Min. an.",
+    "a rated game is signed by the league and attested to the season chain": "eine gewertete Partie signiert die Liga und bestätigt sie in der Season-Chain",
+    ":mode · Rated · colours drawn at random": ":mode · Gewertet · Farben werden ausgelost",
+    "Accept casual": "Ungewertet annehmen",
+    "Invite casual instead": "Stattdessen ungewertet einladen"
 }
