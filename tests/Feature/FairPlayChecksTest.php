@@ -2,6 +2,7 @@
 
 use App\Enums\ChessEndReason;
 use App\Models\Admin;
+use App\Models\BoardGame;
 use App\Models\ChessGame;
 use App\Models\FairPlayBar;
 use App\Models\HyperMatch;
@@ -9,6 +10,7 @@ use App\Models\HyperSeat;
 use App\Models\NostrEvent;
 use App\Models\Season;
 use App\Models\SeasonAttestation;
+use App\Models\SeasonParameterChange;
 use App\Models\TrustExclusion;
 use App\Models\TrustRank;
 use App\Models\TrustReportConfirmation;
@@ -19,6 +21,7 @@ use App\Support\FairPlay\Checks;
 use App\Support\Nostr\SignedEvent;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\TestSigner;
 
@@ -237,6 +240,28 @@ test('a signal shows its chip with the number that triggered it', function (stri
     ['an account seven days older than its first block', 'new-account', 'New account: 7 days before its first block'],
     ['one waiting report', 'reports', 'Open reports: 1'],
 ]);
+
+test('a short win counts against the minimum of its own game: Blockli at 10 moves is short up to ply 26, not up to 46', function () {
+    $season = ckSeason();
+    // The board lowered Blockli to 10 moves after Block 0 (NIP rev. 9.30), as season:change-rules writes it.
+    SeasonParameterChange::query()->create([
+        'season_id' => $season->id, 'signed_at' => now()->subDays(20), 'effective_at' => now()->subDays(20),
+        'changed_by_pubkey' => str_repeat('a', 64), 'reason' => 'Blockli at 10 moves.', 'parameters' => ['game_moves' => ['blockli' => 10]],
+        'tip_event_id' => $season->genesisId() ?: str_repeat('0', 64),
+    ]);
+    $ada = ckClean('Ada');
+
+    foreach ([26, 26, 30, 40] as $ply) {
+        $loser = ckPlayer('Blockli loser at ply '.$ply.' '.Str::random(4));
+        $game = BoardGame::query()->create(['game' => 'blockli', 'mode' => 'blitz', 'white_id' => $ada->id, 'black_id' => $loser->id, 'status' => 'finished', 'result' => '1-0',
+            'end_reason' => 'resignation', 'position' => '-', 'turn' => 'w', 'ply' => $ply, 'initial_ms' => 300000, 'increment_ms' => 3000, 'white_ms' => 1, 'black_ms' => 1,
+            'turn_started_ms' => 0, 'ended_at' => now()->subDays(2)]);
+        ckWin($season, $ada, $loser, ['source' => 'board', 'source_id' => $game->id]);
+    }
+
+    // At the default 20 moves all four (ply <= 46) would be short; at Blockli's own 10 only the two at 26.
+    expect(ckRow($season, $ada)['signals'])->toHaveKey('short-wins', 'Short wins: 2 of 4');
+});
 
 test('just under its threshold a signal shows no chip', function (string $case, string $signal) {
     $season = ckSeason();

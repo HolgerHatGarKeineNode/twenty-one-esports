@@ -37,7 +37,7 @@ use Illuminate\Support\Str;
  * 3. `short-wins`: the player's chess and board blocks whose game row
  *    (`chess_games`, `board_games`) ended by `resignation` or `timeout` with
  *    a `ply` at most `short_win_margin_plies` above twice the minimum move
- *    count in force now.
+ *    count in force now for the game of that row (`game_moves`, else `moves`).
  * 4. `mutual`: an opponent the player mined blocks from who mined as many
  *    from the player.
  * 5. `forfeits`: rated Hyperbitcoinization matches left since Block 0
@@ -178,7 +178,8 @@ final class Checks
         $forfeits = FairPlay::forfeitCounts(array_keys($ids), CarbonImmutable::instance($season->genesis_at));
         $reports = $this->openReports($season, $pubkeys, $limits['read_limit']);
         $name = fn (string $pubkey): string => isset($users[$pubkey]) ? $users[$pubkey]->displayName() : (NostrKeys::isHexPubkey($pubkey) ? Str::limit(NostrKeys::hexToNpub($pubkey), 16, '…') : '–');
-        $shortPly = 2 * $parameters['moves'] + $limits['short_win_margin_plies'];
+        // Rule 2 per game (NIP rev. 9.30): Blockli at 10 moves is short at its own minimum, not at the default.
+        $shortPly = fn (string $game): int => 2 * ($parameters['game_moves'][$game] ?? $parameters['moves']) + $limits['short_win_margin_plies'];
         $list = [];
 
         foreach ($players as $pubkey => $player) {
@@ -212,7 +213,7 @@ final class Checks
             $short = count(array_filter($player['board'], function (array $game) use ($games, $shortPly): bool {
                 $row = $games[$game[0]][$game[1]] ?? null;
 
-                return $row !== null && in_array($row['end'], self::SHORT_ENDS, true) && $row['ply'] <= $shortPly;
+                return $row !== null && in_array($row['end'], self::SHORT_ENDS, true) && $row['ply'] <= $shortPly($row['game']);
             }));
 
             if ($short >= $limits['short_win_min'] && $short * 100 >= $limits['short_win_share'] * count($player['board'])) {
@@ -316,20 +317,22 @@ final class Checks
      * The season pair limit and the minimum move count in force now: the
      * genesis and every logged change that took effect, read from the rows.
      *
-     * @return array{pair_limit: int, moves: int}
+     * @return array{pair_limit: int, moves: int, game_moves: array<string, int>}
      */
     private function parameters(Season $season): array
     {
         $pairLimit = (int) ($season->parameters['pairlimit'][1] ?? 3);
         $moves = (int) ($season->parameters['moves'] ?? 20);
+        $gameMoves = (array) ($season->parameters['game_moves'] ?? []);
 
         foreach (SeasonParameterChange::query()->where('season_id', $season->id)->where('effective_at', '<=', now())
             ->orderBy('effective_at')->orderBy('signed_at')->orderBy('id')->get(['parameters']) as $change) {
             $pairLimit = (int) ($change->parameters['pairlimit'][1] ?? $pairLimit);
             $moves = (int) ($change->parameters['moves'] ?? $moves);
+            $gameMoves = array_replace($gameMoves, (array) ($change->parameters['game_moves'] ?? []));
         }
 
-        return ['pair_limit' => max(1, $pairLimit), 'moves' => max(0, $moves)];
+        return ['pair_limit' => max(1, $pairLimit), 'moves' => max(0, $moves), 'game_moves' => array_map(fn (mixed $value): int => max(0, (int) $value), $gameMoves)];
     }
 
     /**
@@ -375,15 +378,15 @@ final class Checks
      * How the mined chess and board games ended, from their rows.
      *
      * @param  array{chess: array<int, true>, board: array<int, true>}  $ids
-     * @return array<string, array<int, array{ply: int, end: string}>> source => game id => its end
+     * @return array<string, array<int, array{ply: int, end: string, game: string}>> source => game id => its end and its game
      */
     private function games(array $ids): array
     {
         $games = ['chess' => [], 'board' => []];
 
-        foreach (['chess' => ChessGame::query()->toBase(), 'board' => BoardGame::query()->toBase()] as $source => $query) {
-            foreach ($ids[$source] === [] ? [] : $query->whereIn('id', array_keys($ids[$source]))->get(['id', 'ply', 'end_reason']) as $row) {
-                $games[$source][(int) $row->id] = ['ply' => (int) $row->ply, 'end' => (string) $row->end_reason];
+        foreach (['chess' => [ChessGame::query()->toBase(), ['id', 'ply', 'end_reason']], 'board' => [BoardGame::query()->toBase(), ['id', 'ply', 'end_reason', 'game']]] as $source => [$query, $columns]) {
+            foreach ($ids[$source] === [] ? [] : $query->whereIn('id', array_keys($ids[$source]))->get($columns) as $row) {
+                $games[$source][(int) $row->id] = ['ply' => (int) $row->ply, 'end' => (string) $row->end_reason, 'game' => $source === 'chess' ? 'chess' : (string) $row->game];
             }
         }
 
