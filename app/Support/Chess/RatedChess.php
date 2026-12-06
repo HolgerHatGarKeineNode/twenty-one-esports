@@ -83,8 +83,9 @@ final class RatedChess
     }
 
     /**
-     * What a rated win mines right now per live mode (sats per winner), for
-     * the lobby's chip: the reward in the era chess itself stands in (it
+     * What a rated win mines right now per mode (sats per winner), daily
+     * chess included since the rated challenge reaches it, for the lobby's
+     * chip and the /mining wizard: the reward in the era chess itself stands in (it
      * halves by what chess mined, whatever the other games did), the same
      * figure /mining shows (ChainOverview::live()). Empty without a live
      * season or while chess does not mine. Cached for a minute, scalars
@@ -104,7 +105,7 @@ final class RatedChess
             $now = app(ChainOverview::class)->live($season)['rewards_now'];
             $rewards = [];
 
-            foreach (ChessModes::live() as $mode) {
+            foreach (ChessModes::all() as $mode) {
                 if (Ladders::isOpen('chess', $mode) && ($sats = (int) ($now['chess/'.$mode] ?? 0)) > 0) {
                     $rewards[$mode] = $sats;
                 }
@@ -115,7 +116,7 @@ final class RatedChess
 
         try {
             /** @var array<string, int> $rewards */
-            $rewards = Cache::remember('chess:rewards-now:'.$season->id, 60, $read);
+            $rewards = Cache::remember('chess:rewards-now:v2:'.$season->id, 60, $read);
         } catch (Throwable $e) {
             report($e);
             $rewards = $read();
@@ -148,6 +149,75 @@ final class RatedChess
         $pin = $this->gate->pin([$white->pubkey, $black->pubkey], [$white->pubkey, $black->pubkey]);
 
         return $pin->refusal() === null ? $pin : null;
+    }
+
+    /**
+     * Why the challenger cannot ask this player for a rated game in this
+     * mode now, or null (plan "mining wizard", P4): a rated live invite or
+     * daily challenge to one opponent asks what the rated queue asks. The
+     * challenger's own refusal (`rated_unavailable`, the sentence of
+     * reason(), with its `kind`), the pair's (`rated_pair`, with the
+     * RatedTrustGate `code`; NOT_CONNECTED is the "list each other" case), or the daily
+     * pairing limit (`rated_limit`, esports.chess.pairing_limit_per_day).
+     * Asked when the challenge is sent and again at the accept, which pins
+     * the gate: nothing the challenge carries replaces the check then.
+     *
+     * @return array{reason: 'rated_unavailable'|'rated_pair'|'rated_limit', message: string, kind?: string, code?: string}|null
+     */
+    public function challengeRefusal(User $challenger, User $challenged, string $mode): ?array
+    {
+        $own = $this->reason($challenger, $mode);
+
+        if ($own !== null) {
+            return ['reason' => 'rated_unavailable', 'message' => $own['message'], 'kind' => $own['kind']];
+        }
+
+        $pair = $this->gate->refusal([$challenger->pubkey, $challenged->pubkey], [$challenger->pubkey, $challenged->pubkey]);
+
+        if ($pair !== null) {
+            return ['reason' => 'rated_pair', 'message' => self::pairMessage($pair, $challenger, $challenged), 'code' => $pair];
+        }
+
+        if (ChessQueue::pairingLimitReached($challenger, $challenged, true)) {
+            return ['reason' => 'rated_limit', 'message' => __('You two played as many rated chess games today as a day allows. Again tomorrow.')];
+        }
+
+        return null;
+    }
+
+    /**
+     * A pair refusal of the trust gate in the words of a chess game between
+     * two players (RatedTrustGate::message() speaks of captains).
+     */
+    public static function pairMessage(string $code, User $one, User $other): string
+    {
+        return match ($code) {
+            RatedTrustGate::NOT_CONNECTED => __('Rated chess needs both players to list each other as opponents.'),
+            RatedTrustGate::NOT_TRUSTED => __('Rated chess needs both players to be Trusted (trust rank :minimum or more).', ['minimum' => RatedTrustGate::minimum()]),
+            default => RatedTrustGate::message($code, [$one->pubkey, $other->pubkey]),
+        };
+    }
+
+    /**
+     * Where the viewer challenges this opponent to rated chess in this mode
+     * (blitz, rapid or correspondence): the challenge page with the opponent
+     * and rated picked. Null without a logged-in viewer, against oneself, for
+     * an unknown mode, or while rated chess in this mode is not open for the
+     * viewer (reason()); the pair itself is checked on the page.
+     */
+    public static function challengeUrl(User $opponent, string $mode): ?string
+    {
+        $viewer = auth()->user();
+
+        if (! $viewer instanceof User || $viewer->is($opponent) || ! in_array($mode, ChessModes::all(), true)) {
+            return null;
+        }
+
+        if (app(self::class)->reason($viewer, $mode) !== null) {
+            return null;
+        }
+
+        return route('chess.challenge', ['to' => $opponent->npub, 'mode' => $mode, 'rated' => 1]);
     }
 
     /**

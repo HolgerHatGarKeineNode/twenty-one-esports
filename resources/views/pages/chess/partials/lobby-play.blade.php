@@ -255,10 +255,18 @@
             <span class="flex items-center gap-3"><span aria-hidden="true" class="block size-5 shrink-0 animate-spin rounded-full border-2 border-line border-t-btc"></span><b class="min-w-0 text-base wrap-anywhere" data-test="waiting-name">{{ __('Waiting for :name', ['name' => $outgoing->invitee->displayName()]) }}</b></span>
             <div class="flex flex-col">
                 <div class="grid h-9 grid-cols-[110px_minmax(0,1fr)] items-center border-b border-hairline text-[13px]"><span class="text-ink-2">{{ __('Time control') }}</span><span>{{ __(':mode, colours at random', ['mode' => ChessModes::label($outgoing->mode)]) }}</span></div>
+                <div class="grid h-9 grid-cols-[110px_minmax(0,1fr)] items-center border-b border-hairline text-[13px]"><span class="text-ink-2">{{ __('Game type') }}</span><span data-test="waiting-kind">{{ $outgoing->rated ? __('Rated') : __('Casual') }}</span></div>
                 <div class="grid h-9 grid-cols-[110px_minmax(0,1fr)] items-center border-b border-hairline text-[13px]"><span class="text-ink-2">{{ __('Friend') }}</span><span>{{ __('online when invited') }}</span></div>
                 <div class="grid h-9 grid-cols-[110px_minmax(0,1fr)] items-center border-b border-hairline text-[13px]"><span class="text-ink-2">{{ __('Open for') }}</span><span role="timer" x-text="since({{ $outgoing->created_at?->getTimestampMs() ?? 0 }})"></span></div>
             </div>
-            <span class="flex gap-2.5">
+            {{-- A rated invite the two cannot play rated now (plan "mining wizard", P4): the reason, and the same invite casual. --}}
+            @if ($refusal = $this->ratedInviteRefusals[$outgoing->id] ?? null)
+                <p class="m-0 max-w-[68ch] text-[13px] leading-normal text-loss" data-test="waiting-refused">{{ $refusal }}</p>
+            @endif
+            <span class="flex flex-wrap gap-2.5">
+                @if (isset($this->ratedInviteRefusals[$outgoing->id]))
+                    <x-button variant="quiet" wire:click="inviteCasualInstead" data-test="invite-casual-instead">{{ __('Invite casual instead') }}</x-button>
+                @endif
                 <button type="button" wire:click="withdrawInvite" class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-[#5A2A2E] bg-transparent px-4 text-[13px] text-loss">{{ __('Withdraw') }}</button>
             </span>
         </div>

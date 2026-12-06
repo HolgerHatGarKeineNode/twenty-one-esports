@@ -18,6 +18,7 @@ use Illuminate\Support\Carbon;
  * @property string $mode
  * @property ChessInviteStatus $status
  * @property int|null $chess_game_id
+ * @property bool $rated a rated game asked for; the accept pins the gate (RatedChess::challengeRefusal())
  * @property Carbon $expires_at
  * @property int|null $tournament_match_id a "Play your cup match" invite (P25): accepting it starts that match's game
  * @property Carbon|null $created_at
@@ -27,7 +28,7 @@ use Illuminate\Support\Carbon;
  * @property-read ChessGame|null $game
  * @property-read TournamentMatch|null $tournamentMatch
  */
-#[Fillable(['inviter_id', 'invitee_id', 'mode', 'status', 'chess_game_id', 'expires_at', 'tournament_match_id'])]
+#[Fillable(['inviter_id', 'invitee_id', 'mode', 'status', 'chess_game_id', 'expires_at', 'tournament_match_id', 'rated'])]
 class ChessInvite extends Model
 {
     protected function casts(): array
@@ -35,6 +36,7 @@ class ChessInvite extends Model
         return [
             'status' => ChessInviteStatus::class,
             'expires_at' => 'datetime',
+            'rated' => 'boolean',
         ];
     }
 

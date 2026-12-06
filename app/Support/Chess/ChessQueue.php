@@ -88,7 +88,7 @@ final class ChessQueue
         SeriesQueueEntry::query()->where('user_id', $user->id)->delete();
         $this->casualInvites->withdrawOutgoing($user);
 
-        $invited = $this->fromOpenInvite($user, $modes);
+        $invited = $this->fromOpenInvite($user, $modes, $rated);
 
         if ($invited !== null) {
             return $invited;
@@ -208,9 +208,10 @@ final class ChessQueue
     /**
      * @param  list<string>  $modes
      */
-    private function fromOpenInvite(User $user, array $modes): ?ChessGame
+    private function fromOpenInvite(User $user, array $modes, bool $rated = false): ?ChessGame
     {
-        foreach ($this->invites->incoming($user)->whereIn('mode', $modes) as $invite) {
+        // Only an invite of the kind searched for: a casual search never turns into a rated game, nor the other way round.
+        foreach ($this->invites->incoming($user)->whereIn('mode', $modes)->where('rated', $rated) as $invite) {
             if ($this->presence->online($invite->inviter) === false) {
                 continue;
             }
@@ -317,7 +318,7 @@ final class ChessQueue
                     continue;
                 }
 
-                if ($this->pairingLimitReached($user, $candidate->user, $entry->rated)) {
+                if (self::pairingLimitReached($user, $candidate->user, $entry->rated)) {
                     continue;
                 }
 
@@ -370,7 +371,7 @@ final class ChessQueue
      * Anti-farming limit of games per pairing and UTC day
      * (esports.chess.pairing_limit_per_day); off (null) for casual games.
      */
-    private function pairingLimitReached(User $a, User $b, bool $rated): bool
+    public static function pairingLimitReached(User $a, User $b, bool $rated): bool
     {
         $limit = LeagueSettings::get('esports.chess.pairing_limit_per_day.'.($rated ? 'rated' : 'casual'));
 

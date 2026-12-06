@@ -13,6 +13,7 @@ use App\Models\TournamentMatch;
 use App\Models\User;
 use App\Support\Moderation\SiteModeration;
 use App\Support\Notifications\ChessNotifications;
+use App\Support\SeasonChain\RatedTrustGate;
 use App\Support\Series\CasualInvites;
 use App\Support\Series\CasualMatches;
 use App\Support\Tournaments\CasualCupNotices;
@@ -49,6 +50,15 @@ use Illuminate\Support\Facades\DB;
  * play", and accepting it starts the match's tournament game instead of a
  * casual one (TournamentMatchMaker::startInvited). Two players who invite
  * each other are paired at once.
+ *
+ * A rated invite (plan "mining wizard", P4) asks for a rated game against
+ * this one opponent: refused when sent if the two cannot play rated now
+ * (RatedChess::challengeRefusal(), the rated queue's gate plus the daily
+ * pairing limit), and checked again at the accept, which pins the gate and
+ * the clans (ChessGameService::start). A pair that no longer passes then
+ * starts no game (`rated_unavailable`, `rated_pair`, `rated_limit`): the
+ * invite stays open and both lobbies hear it, so each side sees the reason,
+ * and the invitee can accept it casual instead (accept(casual: true)).
  */
 final class ChessInvites
 {
@@ -58,6 +68,7 @@ final class ChessInvites
         private CasualInvites $casualInvites,
         private TournamentMatchMaker $maker,
         private CasualCupNotices $cupNotices,
+        private RatedChess $ratedChess,
     ) {}
 
     /**
@@ -155,7 +166,7 @@ final class ChessInvites
      *
      * @throws ChessRuleViolation
      */
-    public function invite(User $inviter, User $invitee, string $mode = 'blitz'): ChessInvite
+    public function invite(User $inviter, User $invitee, string $mode = 'blitz', bool $rated = false): ChessInvite
     {
         if ($inviter->is($invitee)) {
             throw new ChessRuleViolation('invite_self');
@@ -179,9 +190,13 @@ final class ChessInvites
             throw new ChessRuleViolation($cup['reason'], $cup['message']);
         }
 
+        if ($rated && ($refusal = $this->ratedChess->challengeRefusal($inviter, $invitee, $mode)) !== null) {
+            throw new ChessRuleViolation($refusal['reason'], $refusal['message']);
+        }
+
         $previous = $this->outgoing($inviter);
 
-        $invite = DB::transaction(function () use ($inviter, $invitee, $mode, $previous): ChessInvite|string {
+        $invite = DB::transaction(function () use ($inviter, $invitee, $mode, $rated, $previous): ChessInvite|string {
             // Only a player whose "Looking to play" is on for this mode can be invited
             // (2026-09-27: a player with it off got unwanted requests). Read fresh and
             // locked, so a switch turned off a moment ago is seen; setLookingToPlay
@@ -200,6 +215,7 @@ final class ChessInvites
                 'inviter_id' => $inviter->id,
                 'invitee_id' => $invitee->id,
                 'mode' => $mode,
+                'rated' => $rated,
                 'status' => ChessInviteStatus::Pending,
                 'expires_at' => now()->addSeconds((int) config('esports.chess.invite_seconds')),
             ]);
@@ -238,11 +254,14 @@ final class ChessInvites
      * playing keeps it and may accept once the game is over, while it is
      * still open (`accept_while_playing`).
      *
+     * `casual`: a rated invite accepted as a casual game, the way out when
+     * the two cannot play rated any more.
+     *
      * @throws ChessRuleViolation
      */
-    public function accept(ChessInvite $invite, User $invitee): ChessGame
+    public function accept(ChessInvite $invite, User $invitee, bool $casual = false): ChessGame
     {
-        return $this->answer($invite, $invitee, asMatch: false, searchingOnly: false);
+        return $this->answer($invite, $invitee, asMatch: false, searchingOnly: false, casual: $casual);
     }
 
     /**
@@ -264,9 +283,9 @@ final class ChessInvites
      *
      * @throws ChessRuleViolation
      */
-    private function answer(ChessInvite $invite, User $invitee, bool $asMatch, bool $searchingOnly): ChessGame
+    private function answer(ChessInvite $invite, User $invitee, bool $asMatch, bool $searchingOnly, bool $casual = false): ChessGame
     {
-        $result = ChessTransaction::run(function () use ($invite, $invitee, $asMatch, $searchingOnly): ChessGame|string {
+        $result = ChessTransaction::run(function () use ($invite, $invitee, $asMatch, $searchingOnly, $casual): ChessGame|string|ChessRuleViolation {
             $invite = ChessInvite::query()->lockForUpdate()->findOrFail($invite->id);
 
             if ($invite->invitee_id !== $invitee->id || ! $invite->isOpen()) {
@@ -306,6 +325,23 @@ final class ChessInvites
                 return $lock;
             }
 
+            $rated = $invite->rated && ! $casual && $invite->tournament_match_id === null;
+            [$white, $black] = random_int(0, 1) === 0 ? [$invite->inviter, $invitee] : [$invitee, $invite->inviter];
+            $gate = null;
+
+            if ($rated) {
+                // The accept is the pairing: the gate is read and pinned now, never taken from the invite. A pair that no
+                // longer passes starts nothing; the invite stays open and both lobbies hear it, so both see why.
+                $refusal = $this->ratedChess->challengeRefusal($invite->inviter, $invitee, $invite->mode);
+                $gate = $refusal === null ? $this->ratedChess->pin($white, $black) : null;
+
+                if ($gate === null) {
+                    $this->announce($invite);
+
+                    return new ChessRuleViolation($refusal['reason'] ?? 'rated_pair', $refusal['message'] ?? RatedChess::pairMessage(RatedTrustGate::NOT_CONNECTED, $white, $black));
+                }
+            }
+
             // Accepted before the game starts, so the start's withdrawal of
             // both players' open invites leaves this one alone.
             $invite->forceFill(['status' => ChessInviteStatus::Accepted])->save();
@@ -321,8 +357,12 @@ final class ChessInvites
                 return $game;
             }
 
-            [$white, $black] = random_int(0, 1) === 0 ? [$invite->inviter, $invitee] : [$invitee, $invite->inviter];
-            $game = $this->games->start($white, $black, $invite->mode);
+            $game = $this->games->start($white, $black, $invite->mode, ratedGate: $gate);
+
+            // A rated invite whose ladder closed in between would start casual: refuse instead (rolls back).
+            if ($rated && ! $game->rated) {
+                throw new ChessRuleViolation('rated_unavailable', __('Rated chess is not open in this mode right now.'));
+            }
 
             $invite->forceFill(['chess_game_id' => $game->id])->save();
             $this->announce($invite);
@@ -336,6 +376,10 @@ final class ChessInvites
             return $game;
         });
 
+        if ($result instanceof ChessRuleViolation) {
+            throw $result;
+        }
+
         return $result instanceof ChessGame ? $result : throw new ChessRuleViolation($result);
     }
 
@@ -343,7 +387,7 @@ final class ChessInvites
     {
         $entry = ChessQueueEntry::query()
             ->where('user_id', $invitee->id)
-            ->where('rated', false)
+            ->where('rated', $invite->rated)
             ->lockForUpdate()
             ->first();
 

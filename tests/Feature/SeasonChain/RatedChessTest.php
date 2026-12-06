@@ -346,7 +346,7 @@ test('a running game says under Season block what it is: a rated one that rated 
 });
 
 test('the lobby rewards follow the rated switch: with rated chess off no mode shows a reward, although the season is live', function () {
-    expect(RatedChess::rewardsNow())->toBe(['rapid' => 3150, 'blitz' => 2100]);
+    expect(RatedChess::rewardsNow())->toBe(['rapid' => 3150, 'blitz' => 2100, 'correspondence' => 4200]);
 
     config(['esports.chess.rated_queue' => false]);
 

@@ -9868,5 +9868,19 @@
     "It is a real game: :moves moves or more in chess and the board games (:exceptions), a fully played series in the other games": "Es ist eine echte Partie: :moves Züge oder mehr im Schach und in den Brettspielen (:exceptions), eine voll gespielte Serie in den anderen Spielen",
     "Two players who both get :percent % or more of their trust from the same person mine :count block together per season|Two players who both get :percent % or more of their trust from the same person mine at most :count blocks together per season": "Zwei Spieler, die beide :percent % oder mehr ihres Vertrauens von derselben Person haben, schürfen zusammen :count Block pro Season|Zwei Spieler, die beide :percent % oder mehr ihres Vertrauens von derselben Person haben, schürfen zusammen höchstens :count Blöcke pro Season",
     "from :percent %: :count block per pair and season|from :percent %: :count blocks per pair and season": "ab :percent %: :count Block pro Paar und Season|ab :percent %: :count Blöcke pro Paar und Season",
-    "Real game": "Echte Partie"
+    "Real game": "Echte Partie",
+    "You two played as many rated chess games today as a day allows. Again tomorrow.": "Ihr habt heute so viele gewertete Schachpartien gespielt, wie ein Tag erlaubt. Morgen wieder.",
+    "Rated chess needs both players to list each other as opponents.": "Gewertetes Schach braucht zwei Spieler, die sich gegenseitig als Gegner führen.",
+    "Rated chess needs both players to be Trusted (trust rank :minimum or more).": "Gewertetes Schach braucht zwei Trusted-Spieler (Trust-Rang :minimum oder mehr).",
+    "Rated chess is not open in this mode right now.": "Gewertetes Schach ist in diesem Modus gerade nicht offen.",
+    "You are in a live game. One live game at a time: finish it first.": "Du spielst eine Live-Partie. Eine Live-Partie nach der anderen: Beende sie zuerst.",
+    "with a player online now": "mit einem Spieler, der gerade online ist",
+    "Colours are drawn at random when the game starts.": "Die Farben werden beim Start zufällig gelost.",
+    ":minutes min after sending": ":minutes Min. nach dem Senden",
+    "rated Elo and a season block": "gewertetes Elo und ein Season-Block",
+    "The other player must be online and looking to play, and accepts in the chess lobby within :minutes min.": "Der andere Spieler muss online sein und spielen wollen; er nimmt in der Schach-Lobby innerhalb von :minutes Min. an.",
+    "a rated game is signed by the league and attested to the season chain": "eine gewertete Partie signiert die Liga und bestätigt sie in der Season-Chain",
+    ":mode · Rated · colours drawn at random": ":mode · Gewertet · Farben werden ausgelost",
+    "Accept casual": "Ungewertet annehmen",
+    "Invite casual instead": "Stattdessen ungewertet einladen"
 }

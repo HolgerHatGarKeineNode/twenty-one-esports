@@ -92,7 +92,7 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
         // A game with one mode needs no choice.
         $this->mode = count($tile['modes']) === 1 ? (string) array_key_first($tile['modes']) : null;
         $this->opponent = null;
-        unset($this->tile, $this->chosenMode, $this->verdicts, $this->selected);
+        unset($this->tile, $this->chosenMode, $this->verdicts, $this->selected, $this->chessChallengeUrl);
     }
 
     public function pickMode(string $mode): void
@@ -103,13 +103,13 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
 
         $this->mode = $mode;
         $this->opponent = null;
-        unset($this->chosenMode, $this->verdicts, $this->selected);
+        unset($this->chosenMode, $this->verdicts, $this->selected, $this->chessChallengeUrl);
     }
 
     public function pickOpponent(string $npub): void
     {
         $this->opponent = $npub;
-        unset($this->selected);
+        unset($this->selected, $this->chessChallengeUrl);
     }
 
     /** Back to a step: the game (everything after it is chosen again) or the mode. */
@@ -121,14 +121,14 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
 
         $this->mode = null;
         $this->opponent = null;
-        unset($this->tile, $this->chosenMode, $this->verdicts, $this->selected);
+        unset($this->tile, $this->chosenMode, $this->verdicts, $this->selected, $this->chessChallengeUrl);
     }
 
     /** An add or accept in an opponent card (⚡opponent-button) changes the verdicts: render again. */
     #[On('opponent-list-changed')]
     public function listsChanged(): void
     {
-        unset($this->lists, $this->candidates, $this->verdicts, $this->selected);
+        unset($this->lists, $this->candidates, $this->verdicts, $this->selected, $this->chessChallengeUrl);
     }
 
     /**
@@ -327,13 +327,17 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
     }
 
     /**
-     * P4b hook: the rated chess challenge to the selected opponent (`route('chess.challenge', …)` with rated).
-     * Null until P4b builds that challenge; the start card then leads to the rated queue.
+     * The rated chess challenge to the selected opponent (RatedChess::challengeUrl()); null when rated
+     * chess is not open to the viewer in this mode, and the start card then leads to the rated queue.
      */
     #[Computed]
     public function chessChallengeUrl(): ?string
     {
-        return null;
+        if (($this->tile['slug'] ?? null) !== 'chess' || $this->chosenMode === null || $this->selected === null) {
+            return null;
+        }
+
+        return RatedChess::challengeUrl($this->selected->opponent, $this->chosenMode);
     }
 
     /** Where the start of a rated match against this opponent leads, per game. */
@@ -865,7 +869,7 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                                 <p class="m-0 text-xs text-btc" data-test="wizard-start-once">{{ __('Same circle: this block is your only one together this season.') }}</p>
                             @endif
                             @if ($tile['kind'] === 'chess')
-                                {{-- P4b: the rated chess challenge to this opponent fills this slot (chessChallengeUrl()). --}}
+                                {{-- The rated chess challenge to this opponent (chessChallengeUrl()). --}}
                                 <div data-test="wizard-chess-challenge-slot" data-ready="{{ $this->chessChallengeUrl === null ? 'false' : 'true' }}">
                                     @if ($this->chessChallengeUrl === null)
                                         <p class="m-0 text-xs text-ink-3">{{ __('The rated queue pairs you with a mutual opponent who is online.') }}</p>

@@ -300,15 +300,16 @@ test('the wizard: the start card of a board game in correspondence challenges th
         ->assertSee('Challenge ben');
 })->skip(fn () => ! array_key_exists(BoardGame::CORRESPONDENCE, app(GameRegistry::class)->find(Blockli::SLUG)->modes()), 'Blockli has no correspondence mode');
 
-test('the wizard: chess starts in the rated queue, with the empty slot for the rated challenge (P4b)', function () {
+test('the wizard: chess starts the rated challenge to the chosen opponent, live and one move a day', function (string $mode) {
     miningWizardSeason();
     [$ana, $ben] = [miningWizardPlayer('ana'), miningWizardPlayer('ben')];
     miningWizardMutual($ana, $ben);
 
-    miningWizardOpen($ana[0], ['game' => 'chess', 'mode' => 'blitz'])
-        ->assertSee('data-target="queue"', false)->assertSee(route('chess.lobby'), false)
-        ->assertSee('data-test="wizard-chess-challenge-slot" data-ready="false"', false);
-});
+    miningWizardOpen($ana[0], ['game' => 'chess', 'mode' => $mode])
+        ->assertSee('data-target="challenge"', false)
+        ->assertSee(e(route('chess.challenge', ['to' => $ben[0]->npub, 'mode' => $mode, 'rated' => 1])), false)
+        ->assertSee('data-test="wizard-chess-challenge-slot" data-ready="true"', false);
+})->with(['blitz', 'correspondence']);
 
 test('the wizard: Hyperbitcoinization shows the conditions of a table and sits down', function () {
     HyperOn::play();

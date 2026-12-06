@@ -389,8 +389,12 @@ test('the live hero of /mining stays within its budget once a trust run exists',
 | The wizard with a game chosen (plan "Season 1 matchmaking wizard", P4): every candidate's verdict comes from one
 | RatedPairCheck::checkMany() read, so eight opponents cost the queries of two.
 */
-/** /mining with chess blitz chosen and mutual opponents to check, for a Trusted viewer; measured on 2026-12-06. */
-const WIZARD_CHECK_BUDGET = 57;
+/**
+ * /mining with chess blitz chosen and mutual opponents to check, for a Trusted viewer; measured on 2026-12-06:
+ * 57, and 75 once the start card links the rated chess challenge (RatedChess::challengeUrl() reads the viewer's
+ * gate, fair play and ladder once, for the selected opponent only, so the count stays the same for 2 and 8).
+ */
+const WIZARD_CHECK_BUDGET = 75;
 
 test('the wizard with a game chosen stays within its budget, and eight opponents cost no more queries than two', function () {
     $this->travelTo(now()->setTime(12, 0));
