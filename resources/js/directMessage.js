@@ -19,6 +19,15 @@
  *   the sender agreed (allowNip04).
  * - If not every relay answered, a missing `10050` is not known (P45 audit
  *   F3): NIP-17 to the fallback relays.
+ * - The outbox way (NIP-65, owner 2026-12-06: "Wenn DM musst du auf das
+ *   OUTBOX INBOX Modell achten! Damit die DMs auch ankommen!"): a `10050`
+ *   lives where its author writes. When the lookup relays have no `10050`
+ *   of the recipient (or of the sender, for their own copy) but a `10002`,
+ *   a second hop asks that person's write relays for it: the first
+ *   MAX_INBOX_RELAYS of them, public `wss://` or configured, the filter of
+ *   inboxRelaysOf(). A missing `10050` is a fact only when every relay of
+ *   both hops answered; a write relay that stays silent leaves it unknown,
+ *   so NIP-17 to the fallback relays, never NIP-04.
  * - A signer without NIP-44 is refused (`no_nip44`) wherever NIP-17 is the
  *   format; it is never downgraded to NIP-04. Without any encryption in the
  *   signer and no `10050`: refused (`no_encryption`).
@@ -30,10 +39,10 @@
  * in every page's bundle. No DOM or Alpine import: tests/js/directMessage.test.mjs
  * runs it in Node with fake relays and key-backed signers.
  */
-import { inboxRelaysOf, normalizedRelays } from './dmInbox.js';
+import { MAX_INBOX_RELAYS, inboxRelaysOf, isPublicWss, normalizedRelays } from './dmInbox.js';
 import { wrapDirectMessage } from './nostrChat.js';
 import { canEncrypt } from './signerCapabilities.js';
-import { newest, publishToRelays, readRelays, relayUrls, writeRelaysOf } from './relayRead.js';
+import { READ_TIMEOUT_MS, newest, publishToRelays, readRelay, readRelays, relayUrls, writeRelaysOf } from './relayRead.js';
 import { signTemplate } from './signing.js';
 
 /**
@@ -50,6 +59,48 @@ export function readRelaysOf(relayList) {
     return relayUrls((relayList?.tags ?? [])
         .filter((tag) => tag[0] === 'r' && (tag[2] === undefined || tag[2] === 'read'))
         .map((tag) => tag[1]));
+}
+
+/** How long the outbox hop waits for a write relay at most; a silent one leaves the `10050` unknown. */
+export const OUTBOX_LOOKUP_MS = 3000;
+
+/**
+ * The write relays of a NIP-65 list the browser may ask for a `10050`: the
+ * first MAX_INBOX_RELAYS, public `wss://` or configured (the list is signed
+ * by somebody else), the filter of inboxRelaysOf().
+ */
+export function outboxRelaysOf(relayList, trusted = []) {
+    const configured = new Set(normalizedRelays(trusted));
+
+    return normalizedRelays(writeRelaysOf(relayList))
+        .filter((url) => configured.has(url) || isPublicWss(url))
+        .slice(0, MAX_INBOX_RELAYS);
+}
+
+/**
+ * The second hop (NIP-65 outbox): each `10050` the lookup relays did not
+ * have is asked from its author's write relays, one REQ per relay for
+ * everyone it is asked for. Relays of the first hop are not asked again.
+ *
+ * @param {Array<{ author: string, relays: string[] }>} wanted
+ * @returns {Promise<Array<{ url: string, eose: boolean, events: object[], authors: string[] }>>}
+ */
+async function readOutboxes(wanted, asked, options) {
+    const known = new Set(normalizedRelays(asked));
+    const authorsByRelay = new Map();
+
+    for (const { author, relays } of wanted) {
+        for (const url of relays) {
+            if (known.has(url)) continue;
+            authorsByRelay.set(url, [...new Set([...(authorsByRelay.get(url) ?? []), author])]);
+        }
+    }
+    const bounded = { ...options, timeoutMs: Math.min(options.timeoutMs ?? READ_TIMEOUT_MS, OUTBOX_LOOKUP_MS) };
+
+    return Promise.all([...authorsByRelay].map(async ([url, authors]) => ({
+        ...(await readRelay(url, [{ kinds: [10050], authors }], bounded)),
+        authors,
+    })));
 }
 
 export function canNip04(signer) {
@@ -74,10 +125,21 @@ export async function routeDirectMessage({ sender, recipient, signer, relays, op
     const results = await readRelays(relays, [
         { kinds: [10050, 10002], authors: [recipient, sender] },
     ], options);
-    const read = results.some((result) => result.eose);
-    // Only an answer from EVERY lookup relay makes a missing 10050 a fact (P45 audit F3).
-    const complete = results.length > 0 && results.every((result) => result.eose);
-    const events = results.flatMap((result) => result.events);
+    const firstHop = results.flatMap((result) => result.events);
+
+    // NIP-65 outbox: a 10050 the lookup relays lack may sit on its author's write relays.
+    const wanted = [recipient, sender]
+        .filter((author) => newest(firstHop, author, 10050) === null)
+        .map((author) => ({ author, relays: outboxRelaysOf(newest(firstHop, author, 10002), relays) }))
+        .filter(({ relays: outbox }) => outbox.length > 0);
+    const outboxes = wanted.length > 0 ? await readOutboxes(wanted, relays, options) : [];
+
+    const read = [...results, ...outboxes].some((result) => result.eose);
+    // Only an answer from EVERY lookup relay, and from every write relay of the recipient asked in the
+    // second hop, makes a missing 10050 a fact (P45 audit F3).
+    const complete = results.length > 0 && results.every((result) => result.eose)
+        && outboxes.filter((result) => result.authors.includes(recipient)).every((result) => result.eose);
+    const events = [...firstHop, ...outboxes.flatMap((result) => result.events)];
     const theirList = newest(events, recipient, 10050);
     // A 10050 is signed by its author, not by the league: only public wss:// (or configured) relays, at most five,
     // the filter of the chats (dmInbox.js, DM audit 2026-10-04).

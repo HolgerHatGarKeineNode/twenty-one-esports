@@ -159,3 +159,14 @@ test('the share button reads "Teilen" in German, and the clan table keeps "Antei
         ->and(__('Win %', [], 'de'))->toBe('Anteil')
         ->and(__('Win %', [], 'en'))->toBe('Win %');
 });
+
+test('the browser relays end with the relay-list indexers, once each, so a DM can find the recipient\'s outbox', function () {
+    config([
+        'esports.profile_relays' => ['wss://purplepag.es', 'wss://nos.lol'],
+        'esports.relays' => ['wss://nos.lol', 'wss://relay.primal.net'],
+        'esports.chat.relays' => ['wss://nostr.mom'],
+        'esports.stream_chat.indexer_relays' => ['wss://purplepag.es', 'wss://user.kindpag.es'],
+    ]);
+
+    expect(NostrBar::browserRelays())->toBe(['wss://purplepag.es', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://nostr.mom', 'wss://user.kindpag.es']);
+});
