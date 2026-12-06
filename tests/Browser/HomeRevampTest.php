@@ -363,7 +363,7 @@ test('P9: the pages of the live attack fit 320, 390 and 1440 px in German and En
         'resolution_reason' => 'Report not answered within 30 minutes; confirmed by the league, unrated.'])->save();
 
     $pages = [
-        'mining' => route('mining', [], false),
+        'mining' => route('mining.chain', [], false),
         'scores blockfill' => route('scores.show', 'blockfill', false),
         'tournament' => route('tournaments.show', $groups, false),
         'draw' => route('tournaments.draw', $groups, false),

@@ -392,8 +392,8 @@ test('the wizard (P5): "waiting for :name" nudges that player on Nostr, and an i
 
     $html = miningWizardOpen($ana[0])->getContent();
     $card = miningWizardCard($html, $ben[0]);
-    // The start card holds the one invite without a pick; the list's "Invite more opponents" waits for one.
-    expect(substr_count($html, 'data-type="opponent-invite"'))->toBe(1)->and($html)->not->toContain('data-test="wizard-invite-more"');
+    // Without a pick the invite stands in for the start: once in the start card, once in the phone bar (lg:hidden); the list's "Invite more opponents" waits for a pick.
+    expect(substr_count($html, 'data-type="opponent-invite"'))->toBe(2)->and($html)->toContain('data-test="wizard-invite-phone"')->not->toContain('data-test="wizard-invite-more"');
     expect($card['action'])->toBe('nudge')
         ->and($card['html'])->toContain('data-test="wizard-nudge"')->toContain('data-type="opponent-nudge"')
         ->not->toContain(route('invites.create'));

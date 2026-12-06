@@ -292,7 +292,7 @@ test('the explainer stands on home, /play, /matches, /mining, a game page and th
     $player = (string) $this->actingAs($this->anna)->get($url)->assertOk()->getContent();
     expect($player)->toContain('data-test="season-how" data-viewer="player"')
         ->and($player)->not->toContain('data-test="season-how-login"');
-})->with(['home', 'play', 'matches.index', 'mining', 'games.rocket-league', 'rules']);
+})->with(['home', 'play', 'matches.index', 'mining.chain', 'games.rocket-league', 'rules']);
 
 test('a player sees their own state: Trusted and mutual steps ticked as the gate has them, the last once they can play', function () {
     openSeason();

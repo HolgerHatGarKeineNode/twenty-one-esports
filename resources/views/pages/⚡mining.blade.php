@@ -830,6 +830,12 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                             </div>
                             <a href="{{ $this->startUrl($selected->opponent) }}" class="rv-b h-12 w-full" data-test="wizard-start-button-phone">{{ $this->startsChallenge() ? __('Challenge :name', ['name' => $selected->opponent->displayName()]) : __('Join the rated queue') }}</a>
                         </div>
+                    @elseif ($tile !== null && $mode !== null && ! $hyper)
+                        {{-- Phone, nobody fits (no mutual opponent, all blocked): the invite stands in for the start and stays above the tab bar, as the start bar does. --}}
+                        <div class="sticky bottom-[calc(var(--tabbar-h,0px)+8px)] z-10 flex flex-col gap-2 rounded-[4px] border border-btc bg-ground p-3 shadow-ring lg:hidden" data-test="wizard-invite-phone">
+                            <b class="text-[13px]">{{ $lists['mutual'] === [] ? __('Nobody fits yet: invite opponents') : trans_choice('Your :count opponent is blocked right now|All :count opponents are blocked right now', $counts['blocked']) }}</b>
+                            <div class="{{ $inviteWide }}" data-test="wizard-invite"><livewire:share-button type="opponent-invite" moment="season" :label="__('Invite opponents')" :downloads="false" wire:key="wizard-invite-phone" /></div>
+                        </div>
                     @endif
                 </div>
 

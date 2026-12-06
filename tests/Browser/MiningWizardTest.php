@@ -327,6 +327,7 @@ test('P5: home\'s "Mine Season 1" and the wizard\'s Nostr invite with no mutual 
                 'spilled' => $read['spilled'] ?: null,
                 'target' => $read['target'] === null ? 'missing' : null,
                 'right edge' => $read['target'] !== null && $read['target']['right'] > $width ? $read['target']['right'] : null,
+                'below fold' => $read['target'] !== null && $read['target']['bottom'] > $read['fold'] ? $read['target']['bottom'].' > '.$read['fold'] : null,
                 'loud' => $read['loud'] ?: null,
                 'loud after round trip' => $read['loud after round trip'] ?: null,
             ]);
