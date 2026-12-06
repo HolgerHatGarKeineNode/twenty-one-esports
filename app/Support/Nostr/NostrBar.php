@@ -188,12 +188,20 @@ final readonly class NostrBar
 
     /**
      * Relays the browser reads the viewer's lists from and publishes to: the
-     * profile and league relays (as the share posts do) and the chat relays.
+     * profile and league relays (as the share posts do), the chat relays and,
+     * last, the relay-list indexers. A DM needs the recipient's NIP-65 list
+     * (10002) to find a DM relay list kept only on their own write relays
+     * (resources/js/directMessage.js, outbox hop), and an indexer may be the
+     * only place that has it.
      *
      * @return list<string>
      */
     public static function browserRelays(): array
     {
-        return array_values(array_unique([...ProfileBadges::browserRelays(), ...(array) config('esports.chat.relays', [])]));
+        return array_values(array_unique([
+            ...ProfileBadges::browserRelays(),
+            ...(array) config('esports.chat.relays', []),
+            ...(array) config('esports.stream_chat.indexer_relays', []),
+        ]));
     }
 }

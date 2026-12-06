@@ -3,8 +3,8 @@
  * and key-backed signers: NIP-17 to the recipient's DM relays when they have
  * a `10050`, NIP-04 only when every relay answered and they have none, a
  * signer without NIP-44 refused instead of downgraded, refused when nothing
- * fits. The recipient opens what was
- * sent with their own key. Run by tests/Nostr/DirectMessageTest.php.
+ * fits, and the outbox hop (NIP-65) for a `10050` the lookup relays lack.
+ * The recipient opens what was sent with their own key. Run by tests/Nostr/DirectMessageTest.php.
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -38,8 +38,8 @@ function signed(secret, kind, tags) {
     return finalizeEvent({ kind, tags, content: '', created_at: 1_700_000_000 }, secret);
 }
 
-/** Fake relays; every EVENT any socket gets is recorded in `sent` and answered OK true. */
-function fakeSockets(relays, sent) {
+/** Fake relays; every EVENT any socket gets is recorded in `sent` and answered OK true, every REQ in `reqs`. */
+function fakeSockets(relays, sent, reqs = []) {
     return class FakeSocket {
         constructor(url) {
             this.url = url;
@@ -52,6 +52,7 @@ function fakeSockets(relays, sent) {
             const reply = (data) => queueMicrotask(() => this.onmessage?.({ data: JSON.stringify(data) }));
 
             if (frame[0] === 'REQ') {
+                reqs.push({ url: this.url, filters: frame.slice(2) });
                 const kinds = frame.slice(2).flatMap((filter) => filter.kinds ?? []);
                 for (const event of this.behaviour.events ?? []) {
                     if (kinds.includes(event.kind)) reply(['EVENT', frame[1], event]);
@@ -68,7 +69,7 @@ function fakeSockets(relays, sent) {
 }
 
 const erinDmList = signed(erinSecret, 10050, [['relay', 'wss://erin-dm.example']]);
-const erinRelayList = signed(erinSecret, 10002, [['r', 'ws://erin-inbox', 'read'], ['r', 'ws://erin-outbox', 'write']]);
+const erinRelayList = signed(erinSecret, 10002, [['r', 'wss://erin-inbox.example', 'read'], ['r', 'ws://erin-outbox', 'write']]);
 const aliceDmList = signed(aliceSecret, 10050, [['relay', 'wss://alice-dm.example']]);
 
 test('recipient with a DM relay list: NIP-17 to those relays, a copy to the sender, and erin reads it', async () => {
@@ -98,7 +99,7 @@ test('recipient without a DM relay list: NIP-04 kind 4 to their inbox, readable 
 
     assert.equal(result.format, 'nip04');
     assert.ok(sent.every((s) => s.event.kind === 4 && s.event.pubkey === alice));
-    assert.deepEqual(sent.map((s) => s.url).sort(), ['ws://erin-inbox', 'ws://lookup']);
+    assert.deepEqual(sent.map((s) => s.url).sort(), ['ws://lookup', 'wss://erin-inbox.example/']);
     assert.deepEqual(sent[0].event.tags, [['p', erin]]);
     assert.equal(nip04.decrypt(erinSecret, alice, sent[0].event.content), 'hi');
 });
@@ -315,4 +316,97 @@ test('audit (b): a DM relay list reaches the browser only as public wss:// relay
     // fallback); nothing private, plain or local.
     assert.deepEqual(toErin, ['ws://lookup', 'wss://a.example/', 'wss://b.example/', 'wss://c.example/', 'wss://d.example/', 'wss://e.example/']);
     assert.deepEqual(toAlice, ['wss://alice-dm.example/']);
+});
+
+/*
+ * The outbox way (owner, 2026-12-06: "Wenn DM musst du auf das OUTBOX INBOX Modell achten! Damit die DMs
+ * auch ankommen!"): a 10050 published only on its author's NIP-65 write relays is found there in a second
+ * hop, for the recipient and for the sender's own copy. Only an answer from every relay of both hops makes
+ * a missing 10050 a fact.
+ */
+const erinOutboxList = signed(erinSecret, 10002, [['r', 'ws://erin-inbox', 'read'], ['r', 'wss://erin-outbox.example', 'write']]);
+
+const toWhom = (sent, pubkey) => sent.filter((s) => s.event.tags.some((t) => t[0] === 'p' && t[1] === pubkey));
+
+test('outbox (a): the recipient\'s DM relay list is only on their write relay: NIP-17 to the inbox it names, and erin reads it', async () => {
+    const sent = [];
+    const reqs = [];
+    const WebSocketImpl = fakeSockets({
+        'ws://lookup': { events: [erinOutboxList, aliceDmList], eose: true },
+        'wss://erin-outbox.example/': { events: [erinDmList], eose: true },
+    }, sent, reqs);
+
+    const result = await sendDirectMessage({ sender: alice, recipient: erin, content: 'gg', signer: keySigner(aliceSecret), relays: ['ws://lookup'], allowNip04: true, options: { WebSocketImpl, timeoutMs: 200 } });
+
+    assert.equal(result.format, 'nip17');
+    assert.equal(result.delivered, 1);
+    assert.ok(sent.every((s) => s.event.kind === 1059));
+    assert.deepEqual(toWhom(sent, erin).map((s) => s.url).sort(), ['ws://lookup', 'wss://erin-dm.example/']);
+    assert.deepEqual(reqs.filter((r) => r.url === 'wss://erin-outbox.example/').map((r) => r.filters), [[{ kinds: [10050], authors: [erin] }]]);
+
+    const rumor = await unwrapMessage(keySigner(erinSecret), toWhom(sent, erin).find((s) => s.url === 'wss://erin-dm.example/').event, erin);
+    assert.equal(rumor.content, 'gg');
+});
+
+test('outbox (b): a relay list and no DM relay list anywhere, every relay of both hops answered: NIP-04 waits for the yes; at most five public write relays asked', async () => {
+    const crowded = signed(erinSecret, 10002, [
+        ['r', 'ws://erin-inbox', 'read'],
+        ['r', 'ws://10.0.0.5', 'write'], ['r', 'wss://localhost'], ['r', 'ws://plain.example', 'write'],
+        ...['a', 'b', 'c', 'd', 'e', 'f'].map((n) => ['r', `wss://${n}.example`, 'write']),
+    ]);
+    const sent = [];
+    const reqs = [];
+    const WebSocketImpl = fakeSockets({ 'ws://lookup': { events: [crowded], eose: true } }, sent, reqs);
+
+    await assert.rejects(
+        sendDirectMessage({ sender: alice, recipient: erin, content: 'hi', signer: keySigner(aliceSecret), relays: ['ws://lookup'], options: { WebSocketImpl, timeoutMs: 200 } }),
+        (error) => error instanceof DirectMessageRefused && error.code === 'confirm_nip04' && error.reason === 'no_dm_relays',
+    );
+    assert.deepEqual(sent, []);
+    assert.deepEqual(reqs.map((r) => r.url).filter((url) => url !== 'ws://lookup').sort(), ['wss://a.example/', 'wss://b.example/', 'wss://c.example/', 'wss://d.example/', 'wss://e.example/']);
+});
+
+test('outbox (c): the recipient\'s write relay stays silent: their DM relay list is unknown, NIP-17 to the fallback relays, never NIP-04', async () => {
+    const sent = [];
+    const WebSocketImpl = fakeSockets({
+        'ws://lookup': { events: [erinOutboxList, aliceDmList], eose: true },
+        'wss://erin-outbox.example/': { events: [], eose: false },
+    }, sent);
+
+    const result = await sendDirectMessage({ sender: alice, recipient: erin, content: 'hi', signer: keySigner(aliceSecret), relays: ['ws://lookup'], allowNip04: true, options: { WebSocketImpl, timeoutMs: 100 } });
+
+    assert.equal(result.format, 'nip17');
+    assert.ok(sent.length > 0 && sent.every((s) => s.event.kind === 1059));
+    assert.deepEqual(toWhom(sent, erin).map((s) => s.url), ['ws://lookup']);
+    assert.equal(result.delivered, 1);
+});
+
+test('outbox (d): the sender\'s own DM relay list is only on their write relay: the copy goes to the inbox it names', async () => {
+    const aliceOutboxList = signed(aliceSecret, 10002, [['r', 'wss://alice-outbox.example', 'write']]);
+    const sent = [];
+    const reqs = [];
+    const WebSocketImpl = fakeSockets({
+        'ws://lookup': { events: [erinDmList, aliceOutboxList], eose: true },
+        'wss://alice-outbox.example/': { events: [aliceDmList], eose: true },
+    }, sent, reqs);
+
+    const result = await sendDirectMessage({ sender: alice, recipient: erin, content: 'hi', signer: keySigner(aliceSecret), relays: ['ws://lookup'], options: { WebSocketImpl, timeoutMs: 200 } });
+
+    assert.equal(result.format, 'nip17');
+    assert.deepEqual(toWhom(sent, alice).map((s) => s.url), ['wss://alice-dm.example/']);
+    assert.deepEqual(reqs.filter((r) => r.url === 'wss://alice-outbox.example/').map((r) => r.filters), [[{ kinds: [10050], authors: [alice] }]]);
+});
+
+test('a kind 4 never goes to a private or plain ws:// read relay of a foreign relay list, and to five at most', async () => {
+    const crowded = signed(erinSecret, 10002, [
+        ['r', 'ws://10.0.0.5', 'read'], ['r', 'wss://localhost', 'read'], ['r', 'ws://plain.example', 'read'],
+        ...['a', 'b', 'c', 'd', 'e', 'f'].map((x) => ['r', `wss://${x}.example`, 'read']),
+    ]);
+    const sent = [];
+    const WebSocketImpl = fakeSockets({ 'ws://lookup': { events: [crowded], eose: true } }, sent);
+
+    const result = await sendDirectMessage({ sender: alice, recipient: erin, content: 'hi', signer: keySigner(aliceSecret), relays: ['ws://lookup'], allowNip04: true, options: { WebSocketImpl, timeoutMs: 200 } });
+
+    assert.equal(result.format, 'nip04');
+    assert.deepEqual(sent.map((s) => s.url).sort(), ['ws://lookup', ...['a', 'b', 'c', 'd', 'e'].map((x) => `wss://${x}.example/`)]);
 });
