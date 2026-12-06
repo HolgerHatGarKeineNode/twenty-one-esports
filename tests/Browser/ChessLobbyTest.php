@@ -304,7 +304,8 @@ test('the rated chess challenge (wizard link) at 390 and 1440 px in German: rate
             ->and($page->evaluate('() => document.querySelector("[data-test=needs-mutual-casual]")'))->toBeNull();
         lobbyShot($page, "challenge-rated-{$width}x{$height}-de");
         lobbyRatedClean($page, '[data-test=chess-challenge]', "challenge rated {$width}");
-        // A roundtrip: casual and back to rated.
+        // A roundtrip: casual and back to rated, inside "Change" (the confirmation card folds the game type there).
+        $page->locator('[data-test=challenge-change] > summary')->click();
         $page->locator('[data-test=type-casual]')->click();
         BrowserWait::until($page, '() => document.querySelector("[data-test=type-casual]").getAttribute("aria-checked") === "true"', 5_000);
         $page->locator('[data-test=type-rated]')->click();

@@ -24,8 +24,11 @@ use App\Support\Chess\ChessQueue;
 use App\Support\Chess\ChessRuleViolation;
 use App\Support\Chess\DailyChallenges;
 use App\Support\Chess\RatedChess;
+use App\Support\SeasonChain\Opponents;
 use App\Support\SeasonChain\TrustFacts;
+use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
+use Tests\Support\TestSigner;
 
 /** Every player Trusted (rank 100), and the pair listing each other or not. */
 function ratedChallengeFacts(bool $connected = true): TrustFacts
@@ -313,3 +316,77 @@ test('the queue takes only an open invite of the kind it searches for: a casual 
         ->and(ChessGame::query()->count())->toBe(0)
         ->and($invite->refresh()->status)->toBe(ChessInviteStatus::Pending);
 })->with(['a rated invite, a casual search' => true, 'a casual invite, a rated search' => false]);
+
+/** A player with a test signer, so opponent lists can be signed as the browser would. */
+function confirmCardPlayer(string $name): array
+{
+    $signer = new TestSigner;
+
+    return [User::factory()->withPubkey($signer->pubkey)->create(['name' => $name]), $signer];
+}
+
+/**
+ * The names and groups of the opponent list, in order.
+ *
+ * @return list<array{0: string, 1: string}>
+ */
+function confirmCardList(string $html): array
+{
+    preg_match_all('/data-test="pick-player" data-group="(\w+)".*?<span class="truncate">([^<]+)<\/span>/s', $html, $rows, PREG_SET_ORDER);
+
+    return array_map(fn (array $row): array => [trim($row[2]), $row[1]], $rows);
+}
+
+test('with an opponent the challenge page opens on a confirmation card: the player pinned first and chosen, mutual opponents next, the decided state, no "soon" card, and the rated send', function () {
+    Queue::fake();
+    app()->instance(TrustFacts::class, ratedChallengeFacts());
+    [$me, $meSigner] = confirmCardPlayer('Me Myself');
+    [$friend] = confirmCardPlayer('Friend Pinned');
+    [$mutual, $mutualSigner] = confirmCardPlayer('Mutual Mia');
+    $opponents = app(Opponents::class);
+    $opponents->add($me, $mutual, $meSigner->signTemplates($opponents->prepareAdd($me, $mutual)));
+    $this->travel(1)->seconds();
+    $opponents->add($mutual, $me, $mutualSigner->signTemplates($opponents->prepareAdd($mutual, $me)));
+    $this->travel(1)->seconds();
+    // The newest account and the oldest: neither recency puts the linked player first, nor the stranger before Mia.
+    User::factory()->create(['name' => 'Stranger Sam']);
+    $friend->forceFill(['updated_at' => now()->subYear()])->saveQuietly();
+
+    $page = Livewire::actingAs($me)->withQueryParams(['to' => $friend->npub])->test('pages::chess.challenge')
+        ->assertSet('rated', true)
+        ->assertSeeHtml('data-test="challenge-card"')
+        ->assertSee('Chess against Friend Pinned')
+        ->assertSee('Daily chess · '.BadgeCopy::season($this->season->slug).' rated · 48 h to accept')
+        ->assertSee('Challenge Friend Pinned')
+        ->assertDontSee('Bullet')
+        ->assertDontSee('casual, provisional')
+        ->assertDontSeeHtml('aria-disabled="true"');
+
+    expect(confirmCardList($page->html()))->toBe([['Friend Pinned', 'linked'], ['Mutual Mia', 'mutual'], ['Stranger Sam', 'other']])
+        ->and($page->html())->toContain('aria-checked="true" data-test="pick-player" data-group="linked"');
+
+    // A live mode: the card says what happens while the other player is offline, before the button.
+    $page->set('mode', 'blitz')->assertSeeHtml('data-test="live-offline"')
+        ->call('$refresh')->assertOk()
+        ->set('mode', ChessGame::CORRESPONDENCE)
+        ->call('send')
+        ->assertHasNoErrors()
+        ->assertRedirect(route('me.correspondence'));
+
+    expect(ChessChallenge::query()->sole()->only(['challenger_id', 'challenged_id', 'rated']))->toBe(['challenger_id' => $me->id, 'challenged_id' => $friend->id, 'rated' => true]);
+});
+
+test('without an opponent the challenge page is one step, pick an opponent: no card and no button until the pick', function () {
+    app()->instance(TrustFacts::class, ratedChallengeFacts());
+    [$me, $friend] = [ratedChallengePlayer(), ratedChallengePlayer()];
+
+    Livewire::actingAs($me)->test('pages::chess.challenge')
+        ->assertSee('Pick an opponent')
+        ->assertDontSeeHtml('data-test="send-challenge"')
+        ->assertDontSeeHtml('data-test="challenge-state"')
+        ->call('$refresh')->assertOk()
+        ->call('pick', $friend->id)
+        ->assertSeeHtml('data-test="challenge-state"')
+        ->assertSee('Challenge '.$friend->displayName())
+        ->call('$refresh')->assertOk();
+});

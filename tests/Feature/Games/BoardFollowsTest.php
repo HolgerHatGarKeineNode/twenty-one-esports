@@ -150,7 +150,7 @@ test('the correspondence page picks an npub from the link and says why one canno
     if ($problem === null) {
         $page->assertDontSeeHtml('data-test="challenge-to-problem"')
             ->assertSee('Challenge Mill Mia')
-            ->assertSeeHtmlInOrder(['data-test="pick-player"', 'aria-checked="true"', 'Mill Mia']);
+            ->assertSeeHtmlInOrder(['aria-checked="true" data-test="pick-player"', 'Mill Mia']);
         expect(BoardChallenge::query()->count())->toBe($before);
 
         // Sent only on the player's own click.

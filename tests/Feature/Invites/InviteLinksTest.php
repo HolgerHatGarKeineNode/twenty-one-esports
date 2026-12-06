@@ -303,9 +303,11 @@ test('a series link needs a lineup the taker captains, and refuses before using 
 test('the invite module makes a daily link with the colour of the challenge page and opens it to share', function () {
     $anna = User::factory()->create();
 
+    // The module sits in the page's R7 line, loaded when that line is opened (lazy: rendered on intersect).
     Livewire::actingAs($anna)->test('pages::chess.challenge')
         ->assertDontSee('data-test="link-game-blitz"', false)
-        ->assertSeeHtml('data-place="challenge"');
+        ->assertSeeHtml('wire:name="invite-link"')
+        ->assertSeeHtml('x-intersect="$wire.__lazyLoad(');
 
     Livewire::actingAs($anna)->test('invite-link', ['place' => 'challenge', 'compact' => false, 'color' => 'black'])
         ->set('uses', 'several')

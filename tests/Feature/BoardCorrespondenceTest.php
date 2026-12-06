@@ -32,6 +32,7 @@ use App\Models\Tournament;
 use App\Models\TournamentMatch;
 use App\Models\TournamentParticipant;
 use App\Models\User;
+use App\Support\Badges\BadgeCopy;
 use App\Support\Board\BoardChallenges;
 use App\Support\Board\BoardGameService;
 use App\Support\Board\BoardQueue;
@@ -579,4 +580,45 @@ test('a correspondence game in the German dock keeps the opponent\'s capital and
         ->and($bertDe)->toEndWith(', Gegner am Zug')
         ->and($line($anna))->toEndWith(', your move')
         ->and($line($bert))->toEndWith(', their move');
+});
+
+test('with an opponent the correspondence page is a confirmation card: the player pinned first and chosen, the decided state, one filled button, no Season strip, and the send', function () {
+    $season = correspondenceSeason();
+    [$anna, $bert, $cleo] = [correspondencePlayer(), correspondencePlayer(), correspondencePlayer()];
+    $bert->forceFill(['updated_at' => now()->subYear()])->saveQuietly();
+    User::factory()->count(3)->create();
+    app(BoardChallenges::class)->challenge($cleo, $anna, NineMensMorris::SLUG, 'white');
+
+    $page = Livewire::actingAs($anna)->withQueryParams(['to' => $bert->npub])->test('pages::board.correspondence', ['board' => NineMensMorris::SLUG])
+        ->assertSet('rated', true)
+        ->assertSee("Nine Men's Morris against ".$bert->displayName())
+        ->assertSee("Nine Men's Morris correspondence · ".BadgeCopy::season($season->slug).' rated · 48 h to accept')
+        ->assertSee('Challenge '.$bert->displayName())
+        ->assertSeeHtml('class="rv-b2" data-test="accept-challenge"')
+        ->assertDontSeeHtml('data-test="correspondence-cta"')
+        ->assertDontSeeHtml('-strip"')
+        ->call('$refresh')->assertOk();
+
+    $html = $page->html();
+    expect(substr_count($html, 'class="rv-b '))->toBe(1)
+        ->and($html)->not->toContain('btn-p')
+        ->and($html)->toMatch('/<button type="button" role="radio" wire:key="p-'.$bert->id.'" wire:click="pick\('.$bert->id.'\)" aria-checked="true" data-test="pick-player"/')
+        ->and(strpos($html, 'wire:key="p-'.$bert->id.'"'))->toBeLessThan(strpos($html, 'data-test="pick-player"') + 1);
+
+    $page->call('send')->assertSeeHtml('data-test="correspondence-status"');
+
+    expect(BoardChallenge::query()->where('challenger_id', $anna->id)->sole()->only(['challenged_id', 'rated']))->toBe(['challenged_id' => $bert->id, 'rated' => true]);
+});
+
+test('without an opponent the correspondence page shows the form, the card only after the pick', function () {
+    [$anna, $bert] = [correspondencePlayer(), correspondencePlayer()];
+
+    Livewire::actingAs($anna)->test('pages::board.correspondence', ['board' => NineMensMorris::SLUG])
+        ->assertSeeHtml('data-test="correspondence-cta"')
+        ->assertDontSeeHtml('data-test="challenge-state"')
+        ->assertSeeHtml('wire:click="send" disabled')
+        ->call('pick', $bert->id)
+        ->assertSeeHtml('data-test="challenge-state"')
+        ->assertDontSeeHtml('data-test="correspondence-cta"')
+        ->call('$refresh')->assertOk();
 });

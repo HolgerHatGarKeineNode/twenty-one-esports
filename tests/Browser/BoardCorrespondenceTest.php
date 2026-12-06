@@ -120,6 +120,8 @@ test('a correspondence game of nine men\'s morris and of checkers starts from a 
         BrowserWait::until($challenger, '() => document.querySelectorAll("[data-test=pick-player]").length === 1', 10_000);
         $challenger->locator('[data-test=pick-player]')->click();
         BrowserWait::until($challenger, '() => document.querySelector("[data-test=pick-player]")?.getAttribute("aria-checked") === "true"', 10_000);
+        // The pick turns the form into the confirmation card; the colour sits under "Change".
+        $challenger->locator('[data-test=challenge-change] > summary')->click();
         $challenger->locator('[data-test=color-white]')->click();
         BrowserWait::until($challenger, '() => document.querySelector("[data-test=color-white]")?.getAttribute("aria-checked") === "true"', 10_000);
         $challenger->locator('[data-test=send-challenge]')->click();

@@ -213,6 +213,8 @@ test('two players who list each other play a rated nine men\'s morris game by a 
     $first->goto(ComputeUrl::from(route('locale.switch', $locale, false)));
     $first->goto(ComputeUrl::from(route('board.correspondence', ['board' => NineMensMorris::SLUG, 'to' => $bert->npub], false)));
     BrowserWait::until($first, '() => { const r = document.querySelector("[data-test=type-rated]"); return r !== null && ! r.disabled; }', 10_000);
+    // The confirmation card folds the game type under "Change".
+    $first->locator('[data-test=challenge-change] > summary')->click();
     $first->locator('[data-test=type-rated]')->click();
     $offered = boardMiningAdminMeasure($first, ['correspondence-challenge', 'type-rated', 'send-challenge']);
     shellShot($first, "board-rated-challenge-{$locale}-{$width}");
