@@ -9970,5 +9970,6 @@
     ":game against :name": ":game gegen :name",
     "No open challenge.": "Keine offene Herausforderung.",
     "Pick another opponent": "Anderen Gegner wählen",
-    "To you": "An dich"
+    "To you": "An dich",
+    ":season rating not possible": ":season-Wertung nicht möglich"
 }

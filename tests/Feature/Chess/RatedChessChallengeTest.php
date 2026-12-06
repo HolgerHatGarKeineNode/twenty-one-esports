@@ -190,6 +190,8 @@ test('a pair that does not list each other: the rated choice shows the reason an
         ->assertSet('rated', true)
         ->assertSee(__('Rated chess needs both players to list each other as opponents.'))
         ->assertSee(__('Challenge casual instead'))
+        ->assertSeeHtml('data-test="challenge-state">Daily chess · '.BadgeCopy::season($this->season->slug).' rating not possible · ')
+        ->assertDontSee('rated Elo and a season block')
         ->call('send')
         ->assertSee(__('Rated chess needs both players to list each other as opponents.'))
         ->assertNoRedirect();

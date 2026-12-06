@@ -308,18 +308,24 @@ new #[Title('Challenge')] #[Layout('layouts::app', ['section' => 'chess'])] clas
     $ratedRefusal = $this->ratedOffered ? $this->ratedRefusal : null;
     $ownRefusal = ($ratedRefusal['reason'] ?? null) === 'rated_unavailable';
     $seasonName = ($liveSeason = \App\Support\Series\Ladders::season()) === null ? __('Season') : \App\Support\Badges\BadgeCopy::season($liveSeason);
-    $ratedNow = $rated && $this->ratedOffered;
+    // Rated asked for but refused for this pair: the card never promises the season the refusal box below rules out.
+    $ratedBlocked = $rated && $this->ratedOffered && $ratedRefusal !== null;
+    $ratedNow = $rated && $this->ratedOffered && ! $ratedBlocked;
     $inviteMinutes = max(1, intdiv((int) config('esports.chess.invite_seconds'), 60));
     $openWithOpponent = $opponent && ! $live ? $this->openChallenges->get($opponent->id) : null;
     // The decided state in one line (ChessChallenge.dc.html): mode · Season rated or casual · how long it stays open.
     $stateLine = implode(' · ', [
         $live ? \App\Support\Chess\ChessModes::label($mode) : __('Daily chess'),
-        $ratedNow ? __(':season rated', ['season' => $seasonName]) : __('casual'),
+        match (true) {
+            $ratedNow => __(':season rated', ['season' => $seasonName]),
+            $ratedBlocked => __(':season rating not possible', ['season' => $seasonName]),
+            default => __('casual'),
+        },
         $live ? __('live while you are both online') : __(':hours h to accept', ['hours' => $hours]),
     ]);
     $pairTag = match (true) {
         $opponent === null => null,
-        $ratedNow && $ratedRefusal === null => __('Trusted, mutual'),
+        $ratedNow => __('Trusted, mutual'),
         $this->isMutual($opponent) => __('Mutual opponents'),
         default => null,
     };
