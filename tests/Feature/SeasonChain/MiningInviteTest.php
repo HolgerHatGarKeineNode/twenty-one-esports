@@ -138,6 +138,49 @@ test('the landing: a signed-in player adds the inviter with one tap and goes on 
         ->assertSee('data-test="mining-invite-wizard"', false);
 });
 
+test('the landing: the add is the one primary until both list each other, the steps tick off, then the wizard leads', function () {
+    openSeason();
+    $ana = miningInvitePlayer('ana');
+    $ben = miningInvitePlayer('ben');
+    $landing = route('mining.invite', $ana[0]->npub);
+
+    // Before the add: the add is the orange full-width primary with a short label (the name stands above), the wizard secondary.
+    $before = $this->actingAs($ben[0])->get($landing)->assertOk()
+        ->assertSee('data-relation="none"', false)->assertSee('data-test="mining-invite-step-add" data-done="false"', false)
+        ->assertSee('Play rated, mine the next block')->getContent();
+    expect($before)->toMatch('/class="[^"]*rv-b h-12 w-full[^"]*" data-look="primary">/')
+        ->and($before)->toMatch('/<span class="truncate">Add as opponent<\/span>/')
+        ->and($before)->not->toContain('Add ana as opponent')
+        ->and($before)->toMatch('/data-test="mining-invite-wizard" data-look="secondary"/');
+
+    // Added, the inviter has not listed back: step one ticked, step two waits for him, the wizard stays secondary.
+    $page = Livewire::actingAs($ben[0])->test('pages::mining.invite', ['npub' => $ana[0]->npub]);
+    miningInviteAdds($ben, $ana[0]);
+    $page->dispatch('opponent-list-changed')->assertOk()
+        ->assertSee('data-relation="listed"', false)->assertSee('data-test="mining-invite-step-add" data-done="true"', false)
+        ->assertSee('Now waiting for ana')->assertSeeHtml('data-test="mining-invite-wizard" data-look="secondary"');
+
+    // Mutual: "You can mine together", and the wizard is the primary.
+    miningInviteAdds($ana, $ben[0]);
+    $page->dispatch('opponent-list-changed')->assertOk()
+        ->assertSee('data-relation="mutual"', false)->assertSee('You can mine together')->assertDontSee('Now waiting for ana')
+        ->assertSeeHtml('data-test="mining-invite-wizard" data-look="primary"')
+        ->call('$refresh')->assertOk();
+});
+
+test('the landing: an inviter who lists the reader already gets "accept the request" as the primary', function () {
+    openSeason();
+    $ana = miningInvitePlayer('ana');
+    [$ben] = miningInvitePlayer('ben');
+    miningInviteAdds($ana, $ben);
+
+    $html = $this->actingAs($ben)->get(route('mining.invite', $ana[0]->npub))->assertOk()
+        ->assertSee('data-relation="lists-you"', false)->getContent();
+
+    expect($html)->toMatch('/<span class="truncate">Accept the request<\/span>/')
+        ->and($html)->toMatch('/data-test="mining-invite-wizard" data-look="secondary"/');
+});
+
 test('the landing: a guest logs in first and comes back to it, the inviter sees his own link, an unknown npub is 404', function () {
     openSeason();
     [$ana] = miningInvitePlayer('ana');

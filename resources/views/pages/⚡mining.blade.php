@@ -3,6 +3,7 @@
 use App\Games\GameRegistry;
 use App\Models\BoardGame;
 use App\Models\Clan;
+use App\Models\TrustRank;
 use App\Models\User;
 use App\Support\Badges\BadgeCopy;
 use App\Support\Board\RatedBoard;
@@ -10,8 +11,10 @@ use App\Support\Chess\ChessModes;
 use App\Support\Chess\RatedChess;
 use App\Support\GameNames;
 use App\Support\Hyper\HyperMining;
+use App\Support\Notifications\OnSite;
 use App\Support\PageMeta;
 use App\Support\SeasonChain\ConsensusRule;
+use App\Support\SeasonChain\OpponentLists;
 use App\Support\SeasonChain\Opponents;
 use App\Support\SeasonChain\RatedPairCheck;
 use App\Support\SeasonChain\RatedPairVerdict;
@@ -128,7 +131,7 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
     #[On('opponent-list-changed')]
     public function listsChanged(): void
     {
-        unset($this->lists, $this->candidates, $this->verdicts, $this->selected, $this->chessChallengeUrl);
+        unset($this->lists, $this->candidates, $this->verdicts, $this->selected, $this->chessChallengeUrl, $this->online);
     }
 
     /**
@@ -340,14 +343,46 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
         return RatedChess::challengeUrl($this->selected->opponent, $this->chosenMode);
     }
 
-    /** Where the start of a rated match against this opponent leads, per game. */
+    /**
+     * Who of the candidates had a page of the site visible within the last 75 s (OnSite, the ping every logged-in page
+     * sends; x-opponents.mutual's marker), one cache read. Shown only on cards that mine: those list each other.
+     *
+     * @return array<int, bool> user id => on the site
+     */
+    #[Computed]
+    public function online(): array
+    {
+        return app(OnSite::class)->areOnSite($this->candidates);
+    }
+
+    /**
+     * A board game in a live mode whose opponent is not on the site: the rated queue would pair the viewer with whoever
+     * mutual is online, not with this opponent, so the start becomes the correspondence challenge to them (P6 jury,
+     * finding 5), as long as the game's correspondence mode mines.
+     */
+    public function offlineCorrespondence(?User $opponent): bool
+    {
+        return $opponent !== null && ($this->tile['kind'] ?? null) === 'board' && $this->chosenMode !== BoardGame::CORRESPONDENCE
+            && isset($this->tile['modes'][BoardGame::CORRESPONDENCE]) && ! ($this->online[$opponent->id] ?? false);
+    }
+
+    /** The mode the start really starts: the chosen one, or correspondence for an offline board opponent. */
+    public function startMode(): ?string
+    {
+        return $this->offlineCorrespondence($this->selected?->opponent) ? BoardGame::CORRESPONDENCE : $this->chosenMode;
+    }
+
+    /**
+     * Where the start of a rated match against this opponent leads, per game. The rated chess challenge is built for
+     * the selected opponent only (chessChallengeUrl()), so another chess card never links the selected one's challenge.
+     */
     public function startUrl(?User $opponent): string
     {
         $tile = $this->tile;
 
         return match ($tile['kind'] ?? null) {
-            'chess' => $this->chessChallengeUrl ?? route('chess.lobby'),
-            'board' => $this->chosenMode === BoardGame::CORRESPONDENCE && $opponent !== null
+            'chess' => $opponent !== null && $opponent->id === $this->selected?->opponent->id ? ($this->chessChallengeUrl ?? route('chess.lobby')) : route('chess.lobby'),
+            'board' => $opponent !== null && ($this->chosenMode === BoardGame::CORRESPONDENCE || $this->offlineCorrespondence($opponent))
                 ? route('board.correspondence', [$tile['slug'], 'to' => $opponent->npub])
                 : route('board.lobby', $tile['slug']),
             'hyper' => route('hyper.index'),
@@ -355,14 +390,70 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
         };
     }
 
-    /** Whether the start leads to a challenge of that opponent (true) or a queue that pairs mutual players (false). */
-    public function startsChallenge(): bool
+    /**
+     * Whether the start leads to a challenge of that opponent (true) or a queue that pairs mutual players (false); the
+     * selected opponent when none is named.
+     */
+    public function startsChallenge(?User $opponent = null): bool
     {
+        $opponent ??= $this->selected?->opponent;
+
         return match ($this->tile['kind'] ?? null) {
-            'chess' => $this->chessChallengeUrl !== null,
-            'board' => $this->chosenMode === BoardGame::CORRESPONDENCE,
+            'chess' => $this->chessChallengeUrl !== null && $opponent !== null && $opponent->id === $this->selected?->opponent->id,
+            'board' => $opponent !== null && ($this->chosenMode === BoardGame::CORRESPONDENCE || $this->offlineCorrespondence($opponent)),
             default => false,
         };
+    }
+
+    /**
+     * The real-count line of "nobody fits" (R13): how many players are Trusted now and how many of them keep a non-empty
+     * opponent list; two counts over the current trust ranks and list rows, read only in that state.
+     *
+     * @return array{trusted: int, with_list: int}
+     */
+    #[Computed]
+    public function listCoverage(): array
+    {
+        $minimum = RatedTrustGate::minimum();
+        $lists = OpponentLists::forLeague();
+
+        return [
+            'trusted' => TrustRank::query()->where('rank', '>=', $minimum)->count(),
+            'with_list' => $lists === null ? 0 : DB::table('opponent_lists_current')->where('d', $lists->d())->where('entries', '!=', '[]')
+                ->whereIn('pubkey', TrustRank::query()->where('rank', '>=', $minimum)->select('pubkey'))->count(),
+        ];
+    }
+
+    /**
+     * The breakdown chips of "all blocked": one per blocked group, its count and what holds it.
+     *
+     * @param  array<string, list<RatedPairVerdict>>  $groups
+     * @return list<array{group: string, text: string}>
+     */
+    public function blockedBreakdown(array $groups): array
+    {
+        $chips = [];
+
+        foreach ($groups as $group => $members) {
+            $count = count($members);
+            $text = match ($group) {
+                'fits', 'once' => null,
+                'list' => trans_choice(':count not on each other\'s lists|:count not on each other\'s lists', $count),
+                'trust' => trans_choice(':count not Trusted yet|:count not Trusted yet', $count),
+                'circle' => trans_choice(':count circle block used|:count circle blocks used', $count),
+                'today' => trans_choice(':count mined today, free tomorrow 00:00 UTC|:count mined today, free tomorrow 00:00 UTC', $count),
+                'day' => __('Your daily limit, free tomorrow 00:00 UTC'),
+                'season' => trans_choice(':count at the season limit|:count at the season limit', $count),
+                'clan' => trans_choice(':count same clan|:count same clan', $count),
+                default => trans_choice(':count game does not mine|:count game does not mine', $count),
+            };
+
+            if ($text !== null) {
+                $chips[] = ['group' => $group, 'text' => $text];
+            }
+        }
+
+        return $chips;
     }
 
     /** The height the next mined block gets. */
@@ -522,6 +613,16 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
     $groups = array_filter($groups);
     $counts = ['fits' => count($groups['fits'] ?? []), 'once' => count($groups['once'] ?? []), 'blocked' => count(array_filter($verdicts, fn ($verdict): bool => ! $verdict->mines()))];
     $selected = $this->selected;
+    $online = $verdicts === [] ? [] : $this->online;
+    // The mode the start really starts (correspondence for an offline board opponent, finding 5).
+    $startMode = $selected !== null ? $this->startMode() : $mode;
+    $offline = $selected !== null && $this->offlineCorrespondence($selected->opponent);
+    $startLabel = match (true) {
+        $selected === null => null,
+        $offline => __('Challenge to correspondence'),
+        $this->startsChallenge() => __('Challenge'),
+        default => __('Join the rated queue'),
+    };
     $groupMeta = [
         'fits' => ['check', __('Fit')], 'once' => ['link', __('Fit once')], 'list' => ['user', __('Not on each other\'s lists')], 'trust' => ['shield-check', __('Not Trusted yet')],
         'circle' => ['link', __('Circle block used')], 'today' => ['clock', __('Mined today already')], 'day' => ['list', __('Your daily limit')], 'season' => ['calendar', __('Season limit of the pair')],
@@ -531,15 +632,22 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
     $cubeClass = fn (string $state): string => match ($state) { 'ok' => 'border-win-ring text-win', 'bad' => 'border-live-ring bg-live-tint text-loss', 'once' => 'border-btc text-btc', default => 'border-line text-ink-3' };
     $stateWord = fn (string $state): string => match ($state) { 'ok' => __('ok'), 'bad' => __('blocked'), 'once' => __('once'), default => __('not checked') };
     $steps = [
-        ['game', __('Game'), $tile['name'] ?? null],
+        ['game', __('Game to play'), $tile['name'] ?? null],
         ['mode', __('Mode'), $tile !== null && $mode !== null ? $this->modeLabel($tile['slug'], $mode) : null],
         ['opponent', __('Opponent'), $hyper && $mode !== null ? __('At the table') : $selected?->opponent->displayName()],
         ['start', __('Start the match'), $mode !== null && ($hyper || $selected !== null) ? __('Block :height', ['height' => $this->nextBlock]) : null],
     ];
     $nowStep = collect($steps)->search(fn (array $step): bool => $step[2] === null);
+    $phoneStep = $nowStep === false ? count($steps) - 1 : $nowStep;
     // The Nostr opponent invite (P5): a note the viewer signs ("add me as an opponent, then we mine"), SharePosts
     // `opponent-invite`; full width where it takes the start button's place.
     $inviteWide = '[&_[data-test=share-post]]:h-[52px] [&_[data-test=share-post]]:w-full';
+    // Zero counts read in the body font, never as a coloured display figure (finding 6).
+    $summary = [
+        'fits' => [__('fit'), 'border-win-ring', 'text-win'],
+        'once' => [__('fit once'), 'border-btc', 'text-btc'],
+        'blocked' => [__('blocked'), 'border-live-ring', 'text-loss'],
+    ];
 @endphp
 
 {{--
@@ -564,28 +672,62 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
             <a href="{{ route('mining.chain') }}" class="rv-b2 self-start">{{ __('See the chain') }}</a>
         </section>
     @elseif (! $viewer instanceof User)
+        {{-- Guest (finding 7): one login, then the games a win mines in, with their sats. --}}
         <section class="rv-card flex max-w-[680px] flex-col gap-3 p-4 lg:p-6" data-test="wizard-empty" data-empty="guest">
-            <span class="flex gap-1.5" aria-hidden="true">@foreach ($cubeMeta as $meta)<span class="size-6 rounded-[2px] border border-line"></span>@endforeach</span>
             <h2 class="rv-h2">{{ __('Log in to see your opponents') }}</h2>
             <p class="m-0 max-w-[60ch] text-[13px] text-ink-2">{{ __('The wizard checks every opponent against the Season rules.') }}</p>
             <a href="{{ route('login') }}" class="rv-b self-start" data-test="wizard-login">{{ __('Log in') }}</a>
         </section>
+        <section aria-labelledby="wizard-goal-h" class="flex flex-col gap-3" data-test="wizard-goal">
+            <h2 id="wizard-goal-h" class="m-0 text-[13px] font-normal text-ink-2">{{ trans_choice(':count game mines now|:count games mine now', count($this->games)) }}</h2>
+            @include('pages.mining.partials.game-tiles', ['games' => $this->games, 'series' => $this->seriesGames, 'pick' => false])
+        </section>
+    @elseif (! $trust['trusted'])
+        {{-- Not Trusted (T10, finding 3): one rank meter instead of the strip, the one way up, the games as the goal. --}}
+        @php $missing = max(0, $trust['minimum'] - $trust['rank']); $share = $trust['minimum'] > 0 ? min(100, max(0, (int) round(100 * $trust['rank'] / $trust['minimum']))) : 0; @endphp
+        <section class="rv-card flex max-w-[680px] flex-col gap-4 p-4 lg:p-6" data-test="wizard-empty" data-empty="not-trusted">
+            @if ($trust['available'])
+                <h2 class="rv-h2" data-test="wizard-trust-missing">{{ trans_choice(':count more to Trusted|:count more to Trusted', $missing) }}</h2>
+                {{-- 0 ──●── minimum, the own rank on the bar. --}}
+                <div role="meter" aria-valuemin="0" aria-valuemax="{{ $trust['minimum'] }}" aria-valuenow="{{ min($trust['rank'], $trust['minimum']) }}"
+                     aria-label="{{ __('Your trust') }}" aria-valuetext="{{ __('Rank :rank of :minimum', ['rank' => $trust['rank'], 'minimum' => $trust['minimum']]) }}" class="flex flex-col gap-2" data-test="wizard-rank-meter" data-rank="{{ $trust['rank'] }}">
+                    <div class="relative mx-4 h-8">
+                        <span class="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-[2px] bg-raised" aria-hidden="true"></span>
+                        <span class="absolute top-1/2 left-0 h-1 -translate-y-1/2 rounded-[2px] bg-btc" style="width: {{ $share }}%" aria-hidden="true"></span>
+                        <b class="absolute top-0 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border-2 border-btc bg-ground font-display text-[13px] text-btc-hi tabular-nums" style="left: {{ $share }}%" data-test="wizard-rank-meter-value">{{ $trust['rank'] }}</b>
+                    </div>
+                    <div class="flex justify-between text-xs text-ink-2 tabular-nums" aria-hidden="true"><span>0</span><span>{{ __('Trusted from :minimum', ['minimum' => $trust['minimum']]) }}</span></div>
+                </div>
+            @else
+                <h2 class="rv-h2">{{ __('Trust ranks are not computed yet') }}</h2>
+            @endif
+            <ul class="m-0 flex list-none flex-wrap items-center gap-2 p-0 text-[13px]">
+                <li class="inline-flex min-h-9 items-center gap-2 rounded-[4px] border border-line px-3" data-test="wizard-trust-how"><x-icon name="shield-check" :size="14" class="shrink-0 text-btc" />{{ __('A member or a Trusted player lists you as an opponent') }}</li>
+                <li class="inline-flex min-h-9 items-center gap-2 rounded-[4px] border border-line px-3 text-ink-2"><x-icon name="lock" :size="14" class="shrink-0" />{{ __('Games do not count') }}</li>
+            </ul>
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <div data-test="wizard-invite"><livewire:share-button type="opponent-invite" moment="season" :label="__('Invite players')" :downloads="false" wire:key="wizard-invite-trust" /></div>
+                <a href="{{ route('settings.opponents') }}#trust" class="rv-lk inline-flex min-h-11 items-center text-[13px]" data-test="wizard-how-trust">{{ __('How trust rises') }}</a>
+            </div>
+        </section>
+        <section aria-labelledby="wizard-goal-h" class="flex flex-col gap-3" data-test="wizard-goal">
+            <h2 id="wizard-goal-h" class="m-0 text-[13px] font-normal text-ink-2">{{ __('Once you are Trusted, a win here mines') }}</h2>
+            @include('pages.mining.partials.game-tiles', ['games' => $this->games, 'series' => $this->seriesGames, 'pick' => false])
+        </section>
     @else
-        {{-- The path strip: own trust rank, the mutual list, open requests, how trust rises. --}}
-        <section aria-label="{{ __('Your path to :season', ['season' => BadgeCopy::season(Seasons::live()->slug)]) }}" class="rv-card grid grid-cols-1 divide-y divide-hairline sm:grid-cols-2 sm:divide-y-0 xl:grid-cols-4 xl:divide-x" data-test="wizard-path">
-            <div class="flex items-start gap-3 p-3 lg:p-4" data-test="wizard-path-trust">
-                <x-icon name="shield-check" :size="18" @class(['mt-0.5 shrink-0', 'text-win' => $trust['trusted'], 'text-loss' => ! $trust['trusted']]) />
+        {{-- The path strip, from lg on: own trust rank, the mutual list, open requests, how trust rises. --}}
+        <section aria-label="{{ __('Your path to :season', ['season' => BadgeCopy::season(Seasons::live()->slug)]) }}" class="rv-card grid grid-cols-4 divide-x divide-hairline max-lg:hidden" data-test="wizard-path">
+            <div class="flex items-start gap-3 p-4" data-test="wizard-path-trust">
+                <x-icon name="shield-check" :size="18" class="mt-0.5 shrink-0 text-win" />
                 <div class="flex min-w-0 flex-col gap-0.5">
                     <span class="rv-m">{{ __('Your trust') }}</span>
-                    @if ($trust['available'])
-                        <b class="text-[15px] whitespace-nowrap">{{ __('Rank :rank · Trusted from :minimum', ['rank' => $trust['rank'], 'minimum' => $trust['minimum']]) }}</b>
-                        <span @class(['rv-tag self-start', 'is-ok' => $trust['trusted'], 'is-bad' => ! $trust['trusted']])>{{ $trust['trusted'] ? __('Trusted') : __('not Trusted yet') }}</span>
-                    @else
-                        <b class="text-[13px]">{{ RatedTrustGate::message(RatedTrustGate::NOT_COMPUTED) }}</b>
-                    @endif
+                    {{-- The rank as the figure, the minimum under it: one line "Rang 80 · Trusted ab 50" spilled the quarter cell at 1024. --}}
+                    <b class="text-[15px] whitespace-nowrap tabular-nums">{{ __('Rank :rank', ['rank' => $trust['rank']]) }}</b>
+                    <span class="text-xs text-ink-2 tabular-nums">{{ __('Trusted from :minimum', ['minimum' => $trust['minimum']]) }}</span>
+                    <span class="rv-tag is-ok self-start">{{ __('Trusted') }}</span>
                 </div>
             </div>
-            <div class="flex items-start gap-3 p-3 lg:p-4" data-test="wizard-path-list">
+            <div class="flex items-start gap-3 p-4" data-test="wizard-path-list">
                 <x-icon name="user" :size="18" class="mt-0.5 shrink-0 text-ink-2" />
                 <div class="flex min-w-0 flex-col gap-0.5">
                     <span class="rv-m">{{ __('Your opponent list') }}</span>
@@ -593,7 +735,7 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                     <a href="{{ route('settings.opponents') }}" class="rv-lk self-start text-[13px]">{{ __('Manage the list') }}</a>
                 </div>
             </div>
-            <div class="flex items-start gap-3 p-3 lg:p-4" data-test="wizard-path-requests">
+            <div class="flex items-start gap-3 p-4" data-test="wizard-path-requests">
                 <x-icon name="bell" :size="18" class="mt-0.5 shrink-0 text-ink-2" />
                 <div class="flex min-w-0 flex-col gap-0.5">
                     <span class="rv-m">{{ __('Opponent requests') }}</span>
@@ -603,124 +745,123 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                     @endif
                 </div>
             </div>
-            <div class="flex items-start gap-3 p-3 lg:p-4" data-test="wizard-path-how">
+            <div class="flex items-start gap-3 p-4" data-test="wizard-path-how">
                 <x-icon name="shield-check" :size="18" class="mt-0.5 shrink-0 text-btc" />
                 <div class="flex min-w-0 flex-col gap-0.5">
                     <span class="rv-m">{{ __('How trust rises') }}</span>
-                    <span class="text-[13px] leading-snug text-ink-2">{{ __('A member lists you as an opponent. Games do not count.') }}</span>
+                    <span class="text-[13px] leading-snug text-ink-2">{{ __('A member or a Trusted player lists you as an opponent. Games do not count.') }}</span>
                     <a href="{{ route('settings.opponents') }}#trust" class="rv-lk self-start text-[13px]" data-test="wizard-how-trust">{{ __('How it rises') }}</a>
                 </div>
             </div>
         </section>
+        {{-- Below lg the strip is one chip row (MiningWizardPhone, finding 1): the rank against the minimum (its link leads to
+             how trust rises), the mutual count, the requests. A fourth chip "So steigt Vertrauen" wrapped the row at 390. --}}
+        <nav aria-label="{{ __('Your path to :season', ['season' => BadgeCopy::season(Seasons::live()->slug)]) }}" class="flex flex-wrap items-center gap-2 lg:hidden" data-test="wizard-path-phone">
+            <a href="{{ route('settings.opponents') }}#trust" class="inline-flex h-9 items-center gap-1.5 rounded-[4px] border border-win-ring px-2.5 text-[13px] whitespace-nowrap tabular-nums hover:border-win" title="{{ __('How trust rises') }}" data-test="wizard-path-phone-rank">
+                <x-icon name="shield-check" :size="14" class="shrink-0 text-win" /><span class="sr-only text-ellipsis">{{ __('Rank :rank · Trusted from :minimum', ['rank' => $trust['rank'], 'minimum' => $trust['minimum']]) }}, {{ __('How trust rises') }}</span><span aria-hidden="true">{{ $trust['rank'] }}/{{ $trust['minimum'] }}</span>
+            </a>
+            <a href="{{ route('settings.opponents') }}" class="inline-flex h-9 items-center gap-1.5 rounded-[4px] border border-line px-2.5 text-[13px] whitespace-nowrap hover:border-ink-2" data-test="wizard-path-phone-mutual"><x-icon name="user" :size="14" class="shrink-0 text-ink-2" />{{ trans_choice(':count mutual|:count mutual', count($lists['mutual'])) }}</a>
+            @if ($lists['requests'] !== [])
+                <a href="{{ route('settings.opponents') }}#requests" class="inline-flex h-9 items-center gap-1.5 rounded-[4px] border border-btc px-2.5 text-[13px] whitespace-nowrap" data-test="wizard-path-phone-requests"><x-icon name="bell" :size="14" class="shrink-0 text-btc" />{{ trans_choice(':count request|:count requests', count($lists['requests'])) }}</a>
+            @endif
+        </nav>
 
-        @if (! $trust['trusted'])
-            {{-- Not Trusted (T10): the rank and the two ways up; no opponent can fit before. --}}
-            <section class="rv-card flex max-w-[680px] flex-col gap-3 p-4 lg:p-6" data-test="wizard-empty" data-empty="not-trusted">
-                <span class="rv-tag is-bad self-start">{{ __('Rank :rank of :minimum', ['rank' => $trust['rank'], 'minimum' => $trust['minimum']]) }}</span>
-                <h2 class="rv-h2">{{ $trust['available'] ? __('You have rank :rank of :minimum', ['rank' => $trust['rank'], 'minimum' => $trust['minimum']]) : __('Trust ranks are not computed yet') }}</h2>
-                <p class="m-0 max-w-[60ch] text-[13px] text-ink-2">{{ __('From :minimum you are Trusted. A member who lists you as an opponent raises your rank.', ['minimum' => $trust['minimum']]) }}</p>
-                <div class="flex flex-wrap gap-3">
-                    <div data-test="wizard-invite"><livewire:share-button type="opponent-invite" moment="season" :label="__('Invite a member')" :downloads="false" wire:key="wizard-invite-trust" /></div>
-                    <a href="{{ route('settings.opponents') }}#trust" class="rv-b2">{{ __('How trust rises') }}</a>
-                </div>
-            </section>
-        @else
-            <div class="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-6">
-                <div class="flex min-w-0 flex-col gap-4 lg:col-span-7 lg:gap-6 xl:col-span-8">
-                    {{-- Stepper: Spiel → Modus → Gegner → Start (Block N); a chosen step opens again on a click. --}}
-                    <nav aria-label="{{ __('Wizard steps') }}" data-test="wizard-stepper" data-now="{{ $nowStep === false ? 'done' : $steps[$nowStep][0] }}">
-                        <ol class="m-0 grid list-none grid-cols-2 gap-2 p-0 sm:grid-cols-4">
-                            @foreach ($steps as $index => [$key, $label, $value])
-                                @php $state = $value !== null ? 'done' : ($index === $nowStep ? 'now' : 'next'); @endphp
-                                <li class="flex min-w-0" data-test="wizard-step-{{ $key }}" data-state="{{ $state }}" aria-current="{{ $index === $nowStep ? 'step' : 'false' }}">
-                                    @php $stepClass = ['flex min-h-14 w-full min-w-0 items-center gap-3 rounded-[4px] border px-3 py-2 text-left', 'border-line bg-card' => $state === 'done', 'border-btc bg-btc-tint' => $state === 'now', 'border-dashed border-line' => $state === 'next']; @endphp
-                                    @if ($state === 'done' && in_array($key, ['game', 'mode'], true))
-                                        <button type="button" wire:click="change('{{ $key }}')" @class([...$stepClass, 'cursor-pointer hover:border-btc']) data-test="wizard-change-{{ $key }}" aria-label="{{ __(':step: :value, change', ['step' => $label, 'value' => $value]) }}">
-                                    @else
-                                        <span @class($stepClass)>
-                                    @endif
-                                        <span @class(['rv-n shrink-0', 'is-o' => $state === 'now'])>@if ($state === 'done')<x-icon name="check" :size="14" class="text-win" />@else{{ $index + 1 }}@endif</span>
-                                        <span class="flex min-w-0 flex-col">
-                                            <span class="text-xs text-ink-2">{{ $label }}</span>
-                                            <b class="truncate text-[13px]">{{ $value ?? match ($key) { 'game' => __('Pick a game'), 'mode' => __('Pick a mode'), 'opponent' => __('Pick an opponent'), default => __('Block :height', ['height' => $this->nextBlock]) } }}</b>
-                                        </span>
-                                    @if ($state === 'done' && in_array($key, ['game', 'mode'], true))
-                                        </button>
-                                    @else
-                                        </span>
-                                    @endif
+        <div class="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-6">
+            <div class="flex min-w-0 flex-col gap-4 lg:col-span-7 lg:gap-6 xl:col-span-8">
+                {{-- Stepper: Spiel → Modus → Gegner → Start (Block N); a chosen step opens again on a click. --}}
+                <nav aria-label="{{ __('Wizard steps') }}" class="max-lg:hidden" data-test="wizard-stepper" data-now="{{ $nowStep === false ? 'done' : $steps[$nowStep][0] }}">
+                    <ol class="m-0 grid list-none grid-cols-4 gap-2 p-0">
+                        @foreach ($steps as $index => [$key, $label, $value])
+                            @php $state = $value !== null ? 'done' : ($index === $nowStep ? 'now' : 'next'); @endphp
+                            <li class="flex min-w-0" data-test="wizard-step-{{ $key }}" data-state="{{ $state }}" aria-current="{{ $index === $nowStep ? 'step' : 'false' }}">
+                                @php $stepClass = ['flex min-h-14 w-full min-w-0 items-center gap-3 rounded-[4px] border px-3 py-2 text-left', 'border-line bg-card' => $state === 'done', 'border-btc bg-btc-tint' => $state === 'now', 'border-dashed border-line' => $state === 'next']; @endphp
+                                @if ($state === 'done' && in_array($key, ['game', 'mode'], true))
+                                    <button type="button" wire:click="change('{{ $key }}')" @class([...$stepClass, 'cursor-pointer hover:border-btc']) data-test="wizard-change-{{ $key }}" aria-label="{{ __(':step: :value, change', ['step' => $label, 'value' => $value]) }}">
+                                @else
+                                    <span @class($stepClass)>
+                                @endif
+                                    <span @class(['rv-n shrink-0', 'is-o' => $state === 'now'])>@if ($state === 'done')<x-icon name="check" :size="14" class="text-win" />@else{{ $index + 1 }}@endif</span>
+                                    <span class="flex min-w-0 flex-col">
+                                        <span class="text-xs text-ink-2">{{ $label }}</span>
+                                        <b class="truncate text-[13px]">{{ $value ?? match ($key) { 'game' => __('Pick a game'), 'mode' => __('Pick a mode'), 'opponent' => __('Pick an opponent'), default => __('Block :height', ['height' => $this->nextBlock]) } }}</b>
+                                    </span>
+                                @if ($state === 'done' && in_array($key, ['game', 'mode'], true))
+                                    </button>
+                                @else
+                                    </span>
+                                @endif
+                            </li>
+                        @endforeach
+                    </ol>
+                </nav>
+                {{-- Below lg the stepper is one line (MiningWizardPhone): the step now, the chosen game and mode as chips that open their step again. --}}
+                <nav aria-label="{{ __('Wizard steps') }}" class="flex flex-col gap-2 lg:hidden" data-test="wizard-stepper-phone" data-now="{{ $nowStep === false ? 'done' : $steps[$nowStep][0] }}">
+                    {{-- The step on its own line, the chips under it: on one line with two chips the mode chip wrapped at 390. --}}
+                    <b class="text-[13px] [overflow-wrap:anywhere]" aria-current="step">{{ __('Step :n of :total · :label', ['n' => $phoneStep + 1, 'total' => count($steps), 'label' => $steps[$phoneStep][1]]) }}</b>
+                    @if ($steps[0][2] !== null)
+                    <div class="flex flex-wrap items-center gap-2">
+                    @foreach (array_slice($steps, 0, 2) as [$key, $label, $value])
+                        @if ($value !== null)
+                            <button type="button" wire:click="change('{{ $key }}')" class="inline-flex h-11 min-w-0 cursor-pointer items-center gap-1.5 rounded-[4px] border border-line bg-card px-3 text-[13px] whitespace-nowrap hover:border-btc" data-test="wizard-change-{{ $key }}-phone" aria-label="{{ __(':step: :value, change', ['step' => $label, 'value' => $value]) }}">{{ $value }}<x-icon name="chevron-down" :size="14" class="shrink-0 text-ink-2" /></button>
+                        @endif
+                    @endforeach
+                    </div>
+                    @endif
+                </nav>
+
+                @if ($tile === null)
+                    <section aria-labelledby="wizard-games-h" class="flex flex-col gap-3" data-test="wizard-games">
+                        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                            <h2 id="wizard-games-h" class="rv-h2">{{ __('Game to play') }}</h2>
+                            <span class="rv-m">{{ trans_choice(':count game mines now|:count games mine now', count($this->games)) }}</span>
+                        </div>
+                        @include('pages.mining.partials.game-tiles', ['games' => $this->games, 'series' => $this->seriesGames, 'pick' => true])
+                    </section>
+                @elseif ($mode === null)
+                    <section aria-labelledby="wizard-modes-h" class="flex flex-col gap-3" data-test="wizard-modes">
+                        <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                            <h2 id="wizard-modes-h" class="rv-h2">{{ __('Mode') }}</h2>
+                            <span class="rv-m">{{ __('sats per winner') }}</span>
+                            @if ($this->moves !== null)
+                                <span class="rv-tag ml-auto" data-test="wizard-moves">{{ __('counts from move :moves', ['moves' => $this->moves]) }}</span>
+                            @endif
+                        </div>
+                        <ul class="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-3">
+                            @foreach ($tile['modes'] as $modeKey => $pays)
+                                <li class="flex min-w-0" wire:key="wizard-mode-{{ $modeKey }}">
+                                    <button type="button" wire:click="pickMode('{{ $modeKey }}')" class="flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 rounded-[4px] border border-line bg-card px-4 text-left hover:border-btc" data-test="wizard-mode" data-mode="{{ $modeKey }}">
+                                        <span class="truncate text-[14px]">{{ $this->modeLabel($tile['slug'], $modeKey) }}</span>
+                                        <b class="font-display text-[18px] text-btc-hi tabular-nums">{{ $sats($pays) }}</b>
+                                    </button>
                                 </li>
                             @endforeach
-                        </ol>
-                    </nav>
-
-                    @if ($tile === null)
-                        <section aria-labelledby="wizard-games-h" class="flex flex-col gap-3" data-test="wizard-games">
-                            <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                                <h2 id="wizard-games-h" class="rv-h2">{{ __('Game') }}</h2>
-                                <span class="rv-m">{{ trans_choice(':count game mines now|:count games mine now', count($this->games)) }}</span>
-                            </div>
-                            <ul class="m-0 grid list-none grid-cols-2 gap-3 p-0 md:grid-cols-3 xl:grid-cols-5">
-                                @foreach ($this->games as $game)
-                                    <li class="flex min-w-0" wire:key="wizard-game-{{ $game['slug'] }}">
-                                        <button type="button" wire:click="pickGame('{{ $game['slug'] }}')" class="flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-[4px] border border-line bg-card text-left hover:border-btc" data-test="wizard-game" data-game="{{ $game['slug'] }}">
-                                            <x-game-cover :game="$game['slug']" size="thumb" class="aspect-video h-auto w-full object-cover" />
-                                            <span class="flex min-w-0 flex-col gap-0.5 p-2.5">
-                                                <b class="truncate text-[13px]">{{ $game['name'] }}</b>
-                                                <span class="truncate text-xs text-btc-hi tabular-nums">{{ count($game['modes']) > 1 ? __('up to :sats sats', ['sats' => $sats($game['max'])]) : __(':sats sats', ['sats' => $sats($game['max'])]) }}</span>
-                                            </span>
-                                        </button>
-                                    </li>
-                                @endforeach
-                                @if ($this->seriesGames !== [])
-                                    <li class="flex min-w-0" data-test="wizard-series" title="{{ implode(', ', $this->seriesGames) }}">
-                                        <span class="flex min-h-24 w-full items-center justify-center rounded-[4px] border border-dashed border-line p-3 text-center text-xs text-ink-2">{{ __('Series games do not mine yet') }}</span>
-                                    </li>
-                                @endif
-                            </ul>
-                        </section>
-                    @elseif ($mode === null)
-                        <section aria-labelledby="wizard-modes-h" class="flex flex-col gap-3" data-test="wizard-modes">
-                            <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-                                <h2 id="wizard-modes-h" class="rv-h2">{{ __('Mode') }}</h2>
-                                <span class="rv-m">{{ __('sats per winner') }}</span>
-                                @if ($this->moves !== null)
-                                    <span class="rv-tag ml-auto" data-test="wizard-moves">{{ __('counts from move :moves', ['moves' => $this->moves]) }}</span>
-                                @endif
-                            </div>
-                            <ul class="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-3">
-                                @foreach ($tile['modes'] as $modeKey => $pays)
-                                    <li class="flex min-w-0" wire:key="wizard-mode-{{ $modeKey }}">
-                                        <button type="button" wire:click="pickMode('{{ $modeKey }}')" class="flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 rounded-[4px] border border-line bg-card px-4 text-left hover:border-btc" data-test="wizard-mode" data-mode="{{ $modeKey }}">
-                                            <span class="truncate text-[14px]">{{ $this->modeLabel($tile['slug'], $modeKey) }}</span>
-                                            <b class="font-display text-[18px] text-btc-hi tabular-nums">{{ $sats($pays) }}</b>
-                                        </button>
-                                    </li>
-                                @endforeach
-                            </ul>
-                        </section>
-                    @elseif ($hyper)
-                        {{-- Hyperbitcoinization: no pre-start check (plan scope); the conditions a table needs to mine. --}}
-                        <section class="rv-card flex flex-col gap-3 p-4 lg:p-6" data-test="wizard-hyper">
-                            <h2 class="rv-h2">{{ __('What a table needs to mine') }}</h2>
-                            <ul class="m-0 flex list-none flex-wrap gap-2 p-0">
-                                @foreach ([__('Every seat Trusted'), __('All list each other'), __('No bots')] as $condition)
-                                    <li class="inline-flex min-h-8 items-center gap-2 rounded-[4px] border border-line px-3 text-[13px]"><x-icon name="check" :size="14" class="text-ink-2" />{{ $condition }}</li>
-                                @endforeach
-                            </ul>
-                            <p class="m-0 text-xs text-ink-3">{{ __('Checked after the match.') }}</p>
-                        </section>
-                    @else
-                        <section aria-labelledby="wizard-opponents-h" class="flex flex-col gap-3" data-test="wizard-opponents">
-                            <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-                                <h2 id="wizard-opponents-h" class="rv-h2">{{ __('Opponent') }}</h2>
+                        </ul>
+                    </section>
+                @elseif ($hyper)
+                    {{-- Hyperbitcoinization: no pre-start check (plan scope); the conditions a table needs to mine. --}}
+                    <section class="rv-card flex flex-col gap-3 p-4 lg:p-6" data-test="wizard-hyper">
+                        <h2 class="rv-h2">{{ __('What a table needs to mine') }}</h2>
+                        <ul class="m-0 flex list-none flex-wrap gap-2 p-0">
+                            @foreach ([__('Every seat Trusted'), __('All list each other'), __('No bots')] as $condition)
+                                <li class="inline-flex min-h-8 items-center gap-2 rounded-[4px] border border-line px-3 text-[13px]"><x-icon name="check" :size="14" class="text-ink-2" />{{ $condition }}</li>
+                            @endforeach
+                        </ul>
+                        <p class="m-0 text-xs text-ink-3">{{ __('Checked after the match.') }}</p>
+                    </section>
+                @else
+                    <section aria-labelledby="wizard-opponents-h" class="flex flex-col gap-3" data-test="wizard-opponents">
+                        <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                            <h2 id="wizard-opponents-h" class="rv-h2">{{ __('Opponent') }}</h2>
+                            @if ($verdicts !== [])
                                 <ul class="m-0 flex list-none flex-wrap gap-2 p-0" aria-label="{{ __('Summary') }}" data-test="wizard-summary">
-                                    <li class="inline-flex min-h-9 items-center gap-2 rounded-[4px] border border-win-ring px-3 text-[13px] whitespace-nowrap" data-test="wizard-summary-fits"><b class="font-display text-[16px] text-win">{{ $counts['fits'] }}</b>{{ __('fit') }}</li>
-                                    <li class="inline-flex min-h-9 items-center gap-2 rounded-[4px] border border-btc px-3 text-[13px] whitespace-nowrap" data-test="wizard-summary-once"><b class="font-display text-[16px] text-btc">{{ $counts['once'] }}</b>{{ __('fit once') }}</li>
-                                    <li class="inline-flex min-h-9 items-center gap-2 rounded-[4px] border border-live-ring px-3 text-[13px] whitespace-nowrap" data-test="wizard-summary-blocked"><b class="font-display text-[16px] text-loss">{{ $counts['blocked'] }}</b>{{ __('blocked') }}</li>
+                                    @foreach ($summary as $key => [$word, $ring, $ink])
+                                        <li @class(['inline-flex min-h-9 items-center gap-2 rounded-[4px] border px-3 text-[13px] whitespace-nowrap', $ring => $counts[$key] > 0, 'border-line text-ink-2' => $counts[$key] === 0]) data-test="wizard-summary-{{ $key }}" data-count="{{ $counts[$key] }}">@if ($counts[$key] > 0)<b class="font-display text-[16px] {{ $ink }}">{{ $counts[$key] }}</b>@else<b class="text-[13px] font-normal">0</b>@endif{{ $word }}</li>
+                                    @endforeach
                                 </ul>
-                                <span class="rv-m inline-flex items-center gap-1.5 lg:ml-auto"><x-icon name="clock" :size="14" />{{ __('checked now, for :game :mode', ['game' => $tile['name'], 'mode' => $this->modeLabel($tile['slug'], $mode)]) }}</span>
-                            </div>
+                                <span class="rv-m inline-flex items-center gap-1.5 lg:ml-auto" data-test="wizard-checked-now"><x-icon name="clock" :size="14" />{{ __('checked now, for :game :mode', ['game' => $tile['name'], 'mode' => $this->modeLabel($tile['slug'], $mode)]) }}</span>
+                            @endif
+                        </div>
+                        @if ($verdicts !== [])
                             <ul class="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-xs text-ink-2" aria-label="{{ __('The checks') }}" data-test="wizard-legend">
                                 @foreach ($cubeMeta as $key => [$icon, $label])
                                     <li class="inline-flex items-center gap-1.5" data-cube="{{ $key }}"><x-icon :name="$icon" :size="14" />{{ $label }}</li>
@@ -729,182 +870,209 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                                     <li class="inline-flex items-center gap-1.5" data-test="wizard-moves">{{ __('counts from move :moves', ['moves' => $this->moves]) }}</li>
                                 @endif
                             </ul>
-
-
-                            @if ($verdicts === [])
-                                <p class="m-0 text-[13px] text-ink-2" data-test="wizard-no-candidates">{{ __('Nobody to check yet: nobody lists you, you list nobody, and you have not played anyone.') }}</p>
-                            @endif
-
-                            @foreach ($groups as $group => $members)
-                                <div class="flex flex-col gap-2" @if ($group === 'fits') id="wizard-fits" @endif data-test="wizard-group" data-group="{{ $group }}" wire:key="wizard-group-{{ $group }}">
-                                    {{-- Design call (P3): the group header is the icon and the count only; the cards carry the words. --}}
-                                    <h3 class="m-0 inline-flex items-center gap-2 text-[13px] font-normal text-ink-2" aria-label="{{ $groupMeta[$group][1] }}: {{ count($members) }}" title="{{ $groupMeta[$group][1] }}">
-                                        <x-icon :name="$groupMeta[$group][0]" :size="14" @class(['text-win' => $group === 'fits', 'text-btc' => $group === 'once', 'text-loss' => ! in_array($group, ['fits', 'once'], true)]) />
-                                        <span aria-hidden="true" class="rounded-[2px] bg-raised px-1.5 text-xs tabular-nums" data-test="wizard-group-count">{{ count($members) }}</span>
-                                    </h3>
-                                    @foreach ($members as $verdict)
-                                        @php
-                                            $card = $this->card($verdict);
-                                            $user = $verdict->opponent;
-                                            $isSelected = $selected !== null && $selected->opponent->id === $user->id;
-                                        @endphp
-                                        <article @class(['flex min-w-0 flex-col gap-2 rounded-[4px] border-l-[3px] bg-card p-3 shadow-ring lg:p-4',
-                                                    'border-win' => $group === 'fits', 'border-btc' => $group === 'once', 'border-loss' => ! $verdict->mines(), 'outline outline-1 outline-btc' => $isSelected])
-                                                 data-test="wizard-opponent" data-status="{{ $verdict->status }}" data-reason="{{ $verdict->reason ?? '' }}" data-npub="{{ $user->npub }}" wire:key="wizard-opponent-{{ $user->id }}">
-                                            <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                                            @if ($verdict->mines())
-                                                <button type="button" wire:click="pickOpponent('{{ $user->npub }}')" class="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 text-left" data-test="wizard-pick" aria-pressed="{{ $isSelected ? 'true' : 'false' }}">
-                                                    <x-avatar :user="$user" :size="28" class="shrink-0 rounded-full" /><b class="truncate text-[14px]">{{ $user->displayName() }}</b>
-                                                </button>
-                                            @else
-                                                <span class="flex min-h-11 min-w-0 items-center gap-2"><x-avatar :user="$user" :size="28" class="shrink-0 rounded-full" /><b class="truncate text-[14px]">{{ $user->displayName() }}</b></span>
-                                            @endif
-                                            <ul class="m-0 flex list-none gap-1 p-0" aria-label="{{ __('Checks for :name', ['name' => $user->displayName()]) }}" data-test="wizard-cubes">
-                                                @foreach ($this->cubes($verdict) as $key => $state)
-                                                    <li class="flex size-7 items-center justify-center rounded-[2px] border {{ $cubeClass($state) }}" data-cube="{{ $key }}" data-state="{{ $state }}" role="img" aria-label="{{ $cubeMeta[$key][1] }}: {{ $stateWord($state) }}" title="{{ $cubeMeta[$key][1] }}: {{ $stateWord($state) }}">
-                                                        <x-icon :name="$cubeMeta[$key][0]" :size="14" />
-                                                    </li>
-                                                @endforeach
-                                            </ul>
-                                            </div>
-                                            <div class="flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-2">
-                                            <div class="flex min-w-0 flex-[1_1_16rem] flex-col gap-0.5">
-                                                <b class="text-[13px]" data-test="wizard-card-label">{{ $card['label'] }}</b>
-                                                <span class="text-xs leading-snug text-ink-2" data-test="wizard-card-fact">{{ $card['fact'] }}</span>
-                                            </div>
-                                            <div class="flex min-w-0 max-md:w-full md:justify-end" data-test="wizard-way-out" data-action="{{ $card['action'] }}">
-                                                @switch ($card['action'])
-                                                    @case ('start')
-                                                        @if ($this->startsChallenge())
-                                                            <a href="{{ $this->startUrl($user) }}" class="rv-b is-sm whitespace-nowrap max-md:w-full" data-test="wizard-card-start">{{ __('Challenge') }}</a>
-                                                        @else
-                                                            <button type="button" wire:click="pickOpponent('{{ $user->npub }}')" class="rv-b2 is-sm whitespace-nowrap max-md:w-full" data-test="wizard-card-pick">{{ $isSelected ? __('Selected') : __('Choose') }}</button>
-                                                        @endif
-                                                        @break
-                                                    @case ('opponent-button')
-                                                        <livewire:opponent-button :player="$user" inline :note="false" :wire:key="'wizard-add-'.$user->id" />
-                                                        @break
-                                                    @case ('nudge')
-                                                        {{-- The Nostr nudge (P5): the invite note, mentioning the player who has not listed the viewer back. --}}
-                                                        <div class="min-w-0 max-md:w-full" data-test="wizard-nudge"><livewire:share-button type="opponent-nudge" :moment="$user->npub" :label="__('Nudge on Nostr')" :downloads="false" :wire:key="'wizard-nudge-'.$user->id" /></div>
-                                                        @break
-                                                    @case ('trust')
-                                                        <a href="{{ route('settings.opponents') }}#trust" class="rv-b2 is-sm whitespace-nowrap max-md:w-full">{{ __('How trust rises') }}</a>
-                                                        @break
-                                                    @case ('circle')
-                                                        <a href="{{ route('settings.opponents') }}" class="rv-b2 is-sm whitespace-nowrap max-md:w-full">{{ __('A second opponent opens your circle') }}</a>
-                                                        @break
-                                                    @case ('countdown')
-                                                        <span class="inline-flex flex-col items-start gap-1 text-xs text-ink-2 md:items-end">{{ __('Again tomorrow') }}<x-ui.countdown :at="$card['next_day']" units="hms" size="sm" :label="__('Again in')" /></span>
-                                                        @break
-                                                    @case ('clan')
-                                                        <span class="text-xs text-ink-2">{{ __('No way out: pick another opponent') }}@if ($counts['fits'] + $counts['once'] > 0) · <a href="#wizard-fits" class="rv-lk">{{ __('Fitting opponents') }}</a>@endif</span>
-                                                        @break
-                                                    @case ('games')
-                                                        <button type="button" wire:click="change('game')" class="rv-b2 is-sm whitespace-nowrap">{{ __('Games that mine') }}</button>
-                                                        @break
-                                                    @default
-                                                        <span class="text-xs text-ink-3">{{ __('No way out this season') }}</span>
-                                                @endswitch
-                                            </div>
-                                            </div>
-                                        </article>
-                                    @endforeach
-                                </div>
-                            @endforeach
-
-                            {{-- Without a pick the start card holds the same invite (no mutual opponent, all blocked): one button, not two. --}}
-                            @if ($selected !== null)
-                            <div class="self-start" data-test="wizard-invite-more"><livewire:share-button type="opponent-invite" moment="season" :label="__('Invite more opponents')" :downloads="false" wire:key="wizard-invite-more" /></div>
-                            @endif
-                        </section>
-                    @endif
-
-                    {{-- Phone: the start of the selected opponent stays above the tab bar while the list scrolls; a child of the column, not of the list, so sticky can lift it above the list's top. --}}
-                    @if ($selected !== null)
-                        <div class="sticky bottom-[calc(var(--tabbar-h,0px)+8px)] z-10 flex flex-col gap-2 rounded-[4px] border border-btc bg-ground p-3 shadow-ring lg:hidden" data-test="wizard-start-phone">
-                            <div class="flex items-center gap-2 text-[13px]">
-                                <b class="truncate">{{ $selected->opponent->displayName() }}</b>
-                                <span class="truncate text-xs text-ink-2">{{ $tile['name'] }} {{ $this->modeLabel($tile['slug'], $mode) }}</span>
-                                <b class="ml-auto font-display text-[16px] whitespace-nowrap text-btc-hi tabular-nums">{{ __(':sats sats', ['sats' => $sats($tile['modes'][$mode])]) }}</b>
-                            </div>
-                            <a href="{{ $this->startUrl($selected->opponent) }}" class="rv-b h-12 w-full" data-test="wizard-start-button-phone">{{ $this->startsChallenge() ? __('Challenge :name', ['name' => $selected->opponent->displayName()]) : __('Join the rated queue') }}</a>
-                        </div>
-                    @elseif ($tile !== null && $mode !== null && ! $hyper)
-                        {{-- Phone, nobody fits (no mutual opponent, all blocked): the invite stands in for the start and stays above the tab bar, as the start bar does. --}}
-                        <div class="sticky bottom-[calc(var(--tabbar-h,0px)+8px)] z-10 flex flex-col gap-2 rounded-[4px] border border-btc bg-ground p-3 shadow-ring lg:hidden" data-test="wizard-invite-phone">
-                            <b class="text-[13px]">{{ $lists['mutual'] === [] ? __('Nobody fits yet: invite opponents') : trans_choice('Your :count opponent is blocked right now|All :count opponents are blocked right now', $counts['blocked']) }}</b>
-                            <div class="{{ $inviteWide }}" data-test="wizard-invite"><livewire:share-button type="opponent-invite" moment="season" :label="__('Invite opponents')" :downloads="false" wire:key="wizard-invite-phone" /></div>
-                        </div>
-                    @endif
-                </div>
-
-                {{-- The start card (right column; on a phone after the list, the sticky bar above stands in for it). --}}
-                <aside class="flex min-w-0 flex-col gap-4 lg:col-span-5 xl:col-span-4" aria-label="{{ __('Start the match') }}">
-                    <section class="rv-card flex flex-col gap-3 p-4 lg:p-6" data-test="wizard-start">
-                        <div class="flex items-baseline justify-between gap-3">
-                            <h2 class="rv-h2">{{ __('Start the match') }}</h2>
-                            @if ($verdicts !== [])
-                                <span class="rv-m inline-flex items-center gap-1.5"><x-icon name="clock" :size="14" />{{ __('checked now') }}</span>
-                            @endif
-                        </div>
-                        @if ($tile === null || $mode === null)
-                            <p class="m-0 text-[13px] text-ink-2" data-test="wizard-start-pending">{{ $tile === null ? __('Pick a game, then a mode.') : __('Pick a mode.') }}</p>
-                        @elseif ($hyper)
-                            <b class="font-display text-[30px] leading-tight text-btc-hi tabular-nums">{{ __(':sats sats', ['sats' => $sats($tile['modes'][$mode])]) }}</b>
-                            <span class="rv-m">{{ __('per winner') }}</span>
-                            <a href="{{ $this->startUrl(null) }}" class="rv-b h-[52px] w-full" data-test="wizard-start-button" data-target="hyper">{{ __('Sit down') }}</a>
-                        @elseif ($selected !== null)
-                            @php $cubes = $this->cubes($selected); @endphp
-                            <div class="flex min-w-0 items-center gap-3">
-                                <x-avatar :user="$viewer" :size="32" class="shrink-0 rounded-full" />
-                                <span class="text-xs text-ink-2">{{ __('against') }}</span>
-                                <x-avatar :user="$selected->opponent" :size="32" class="shrink-0 rounded-full" />
-                                <span class="flex min-w-0 flex-col"><b class="truncate text-[14px]" data-test="wizard-start-opponent">{{ $selected->opponent->displayName() }}</b><span class="truncate text-xs text-ink-2">{{ $tile['name'] }} {{ $this->modeLabel($tile['slug'], $mode) }}</span></span>
-                                <span class="ml-auto flex shrink-0 flex-col items-center rounded-[4px] border border-dashed border-btc px-2 py-1 text-btc" data-test="wizard-start-block"><span class="text-[10px]">{{ __('Block') }}</span><b class="font-display text-[18px] leading-none">{{ $this->nextBlock }}</b></span>
-                            </div>
-                            <b class="font-display text-[30px] leading-tight text-btc-hi tabular-nums" data-test="wizard-start-sats">{{ __(':sats sats', ['sats' => $sats($tile['modes'][$mode])]) }}</b>
-                            <span class="rv-m -mt-2">{{ __('per winner') }}</span>
-                            <a href="{{ $this->startUrl($selected->opponent) }}" class="rv-b h-[52px] w-full" data-test="wizard-start-button" data-target="{{ $this->startsChallenge() ? 'challenge' : 'queue' }}">{{ $this->startsChallenge() ? __('Challenge :name', ['name' => $selected->opponent->displayName()]) : __('Join the rated queue') }}</a>
-                            <ul class="m-0 grid list-none grid-cols-2 gap-1.5 p-0" data-test="wizard-start-checks">
-                                @foreach ($cubes as $key => $state)
-                                    <li class="flex min-h-8 min-w-0 items-center gap-1.5 rounded-[4px] border px-2 text-xs {{ $cubeClass($state) }}" data-cube="{{ $key }}" data-state="{{ $state }}">
-                                        <x-icon :name="$state === 'once' ? 'link' : 'check'" :size="12" class="shrink-0" /><span class="truncate text-ink">{{ $cubeMeta[$key][1] }}</span>
-                                    </li>
-                                @endforeach
-                                @if ($this->moves !== null)
-                                    <li class="flex min-h-8 min-w-0 items-center gap-1.5 rounded-[4px] border border-line px-2 text-xs text-ink-2" data-test="wizard-moves"><span class="truncate">{{ __('counts from move :moves', ['moves' => $this->moves]) }}</span></li>
-                                @endif
-                            </ul>
-                            @if ($selected->status === RatedPairVerdict::FITS_ONCE)
-                                <p class="m-0 text-xs text-btc" data-test="wizard-start-once">{{ __('Same circle: this block is your only one together this season.') }}</p>
-                            @endif
-                            @if ($tile['kind'] === 'chess')
-                                {{-- The rated chess challenge to this opponent (chessChallengeUrl()). --}}
-                                <div data-test="wizard-chess-challenge-slot" data-ready="{{ $this->chessChallengeUrl === null ? 'false' : 'true' }}">
-                                    @if ($this->chessChallengeUrl === null)
-                                        <p class="m-0 text-xs text-ink-3">{{ __('The rated queue pairs you with a mutual opponent who is online.') }}</p>
-                                    @endif
-                                </div>
-                            @endif
-                        @elseif ($lists['mutual'] === [])
-                            {{-- No mutual opponent (T10): the Nostr invite (P5) takes the start button's place. --}}
-                            <div class="flex flex-col gap-2" data-test="wizard-empty" data-empty="no-mutual">
-                                <b class="text-[15px]">{{ __('Nobody fits yet: invite opponents') }}</b>
-                                <p class="m-0 text-[13px] text-ink-2">{{ __('Whoever lists you back stands here with a challenge.') }}</p>
-                                <div class="{{ $inviteWide }}" data-test="wizard-invite"><livewire:share-button type="opponent-invite" moment="season" :label="__('Invite opponents')" :downloads="false" wire:key="wizard-invite-empty" /></div>
-                            </div>
                         @else
-                            <div class="flex flex-col gap-2" data-test="wizard-empty" data-empty="all-blocked">
-                                <b class="text-[15px]">{{ trans_choice('Your :count opponent is blocked right now|All :count opponents are blocked right now', $counts['blocked']) }}</b>
-                                <p class="m-0 text-[13px] text-ink-2">{{ __('More opponents, more matches.') }}</p>
-                                <div class="{{ $inviteWide }}" data-test="wizard-invite"><livewire:share-button type="opponent-invite" moment="season" :label="__('Invite opponents')" :downloads="false" wire:key="wizard-invite-blocked" /></div>
-                                <a href="#wizard-opponents-h" class="rv-b2 w-full">{{ __('See the blocks') }}</a>
+                            <p class="m-0 text-[13px] text-ink-2" data-test="wizard-no-candidates">{{ __('Nobody to check yet: nobody lists you, you list nobody, and you have not played anyone.') }}</p>
+                        @endif
+
+                        @foreach ($groups as $group => $members)
+                            <div class="flex flex-col gap-2" @if ($group === 'fits') id="wizard-fits" @endif data-test="wizard-group" data-group="{{ $group }}" wire:key="wizard-group-{{ $group }}">
+                                {{-- The group header: icon, word and count (finding 7). --}}
+                                <h3 class="m-0 inline-flex items-center gap-2 text-[13px] font-normal text-ink-2">
+                                    <x-icon :name="$groupMeta[$group][0]" :size="14" @class(['shrink-0', 'text-win' => $group === 'fits', 'text-btc' => $group === 'once', 'text-loss' => ! in_array($group, ['fits', 'once'], true)]) />
+                                    <span>{{ $groupMeta[$group][1] }}</span>
+                                    <span class="rounded-[2px] bg-raised px-1.5 text-xs tabular-nums" data-test="wizard-group-count">{{ count($members) }}</span>
+                                </h3>
+                                @foreach ($members as $verdict)
+                                    @php
+                                        $card = $this->card($verdict);
+                                        $user = $verdict->opponent;
+                                        $isSelected = $selected !== null && $selected->opponent->id === $user->id;
+                                        $isOnline = $verdict->mines() && ($online[$user->id] ?? false);
+                                    @endphp
+                                    <article @class(['flex min-w-0 flex-col gap-2 rounded-[4px] border-l-[3px] bg-card p-3 shadow-ring lg:p-4',
+                                                'border-win' => $group === 'fits', 'border-btc' => $group === 'once', 'border-loss' => ! $verdict->mines(), 'outline outline-1 outline-btc' => $isSelected])
+                                             data-test="wizard-opponent" data-status="{{ $verdict->status }}" data-reason="{{ $verdict->reason ?? '' }}" data-npub="{{ $user->npub }}" data-online="{{ $isOnline ? 'true' : 'false' }}" wire:key="wizard-opponent-{{ $user->id }}">
+                                        <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                                        @if ($verdict->mines())
+                                            <button type="button" wire:click="pickOpponent('{{ $user->npub }}')" class="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 text-left" data-test="wizard-pick" aria-pressed="{{ $isSelected ? 'true' : 'false' }}">
+                                                <x-avatar :user="$user" :size="28" class="shrink-0 rounded-full" /><b class="truncate text-[14px]">{{ $user->displayName() }}</b>
+                                                @if ($isOnline)
+                                                    <span class="inline-flex shrink-0 items-center gap-1 text-xs font-normal text-win" data-test="wizard-opponent-online"><span class="size-2 rounded-full bg-win" aria-hidden="true"></span>{{ __('Online') }}</span>
+                                                @endif
+                                            </button>
+                                        @else
+                                            <span class="flex min-h-11 min-w-0 items-center gap-2"><x-avatar :user="$user" :size="28" class="shrink-0 rounded-full" /><b class="truncate text-[14px]">{{ $user->displayName() }}</b></span>
+                                        @endif
+                                        <ul class="m-0 flex list-none gap-1 p-0" aria-label="{{ __('Checks for :name', ['name' => $user->displayName()]) }}" data-test="wizard-cubes">
+                                            @foreach ($this->cubes($verdict) as $key => $state)
+                                                <li class="flex size-7 items-center justify-center rounded-[2px] border {{ $cubeClass($state) }}" data-cube="{{ $key }}" data-state="{{ $state }}" role="img" aria-label="{{ $cubeMeta[$key][1] }}: {{ $stateWord($state) }}" title="{{ $cubeMeta[$key][1] }}: {{ $stateWord($state) }}">
+                                                    <x-icon :name="$cubeMeta[$key][0]" :size="14" />
+                                                </li>
+                                            @endforeach
+                                        </ul>
+                                        </div>
+                                        <div class="flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-2">
+                                        <div class="flex min-w-0 flex-[1_1_16rem] flex-col gap-0.5">
+                                            <b class="text-[13px]" data-test="wizard-card-label">{{ $card['label'] }}</b>
+                                            <span class="text-xs leading-snug text-ink-2" data-test="wizard-card-fact">{{ $card['fact'] }}</span>
+                                        </div>
+                                        <div class="flex min-w-0 max-md:w-full md:justify-end" data-test="wizard-way-out" data-action="{{ $card['action'] }}">
+                                            @switch ($card['action'])
+                                                @case ('start')
+                                                    @if ($this->startsChallenge($user))
+                                                        <a href="{{ $this->startUrl($user) }}" class="rv-b is-sm whitespace-nowrap max-md:h-11 max-md:w-full" data-test="wizard-card-start">{{ $this->offlineCorrespondence($user) ? __('Challenge to correspondence') : __('Challenge') }}</a>
+                                                    @else
+                                                        <button type="button" wire:click="pickOpponent('{{ $user->npub }}')" class="rv-b2 is-sm whitespace-nowrap max-md:h-11 max-md:w-full" data-test="wizard-card-pick">{{ $isSelected ? __('Selected') : __('Choose') }}</button>
+                                                    @endif
+                                                    @break
+                                                @case ('opponent-button')
+                                                    <livewire:opponent-button :player="$user" inline :note="false" :wire:key="'wizard-add-'.$user->id" />
+                                                    @break
+                                                @case ('nudge')
+                                                    {{-- The Nostr nudge (P5): the invite note, mentioning the player who has not listed the viewer back. --}}
+                                                    <div class="min-w-0 max-md:w-full" data-test="wizard-nudge"><livewire:share-button type="opponent-nudge" :moment="$user->npub" :label="__('Nudge on Nostr')" :downloads="false" secondary :wire:key="'wizard-nudge-'.$user->id" /></div>
+                                                    @break
+                                                @case ('trust')
+                                                    <a href="{{ route('settings.opponents') }}#trust" class="rv-b2 is-sm whitespace-nowrap max-md:h-11 max-md:w-full">{{ __('How trust rises') }}</a>
+                                                    @break
+                                                @case ('circle')
+                                                    <a href="{{ route('settings.opponents') }}" class="rv-b2 is-sm whitespace-nowrap max-md:h-11 max-md:w-full">{{ __('A second opponent opens your circle') }}</a>
+                                                    @break
+                                                @case ('countdown')
+                                                    <span class="inline-flex flex-col items-start gap-1 text-xs text-ink-2 md:items-end">{{ __('Again tomorrow') }}<x-ui.countdown :at="$card['next_day']" units="hms" size="sm" :label="__('Again in')" /></span>
+                                                    @break
+                                                @case ('clan')
+                                                    {{-- Same clan (finding 6): the way out is someone outside the clan, invited right here. --}}
+                                                    @php $clan = $this->clanNames[$verdict->check(ConsensusRule::SameClan)['facts']['opponent_clan'] ?? ''] ?? null; @endphp
+                                                    <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 max-md:w-full" data-test="wizard-clan-invite">
+                                                        <div class="min-w-0 max-md:w-full max-md:[&_[data-test=share-post]]:w-full"><livewire:share-button type="opponent-invite" moment="season" :label="$clan === null ? __('Invite someone outside your clan') : __('Invite someone outside :clan', ['clan' => $clan])" :downloads="false" secondary :wire:key="'wizard-clan-invite-'.$user->id" /></div>
+                                                        @if ($counts['fits'] + $counts['once'] > 0)
+                                                            <a href="#wizard-fits" class="rv-lk inline-flex min-h-11 items-center text-xs">{{ __('Fitting opponents') }}</a>
+                                                        @endif
+                                                    </div>
+                                                    @break
+                                                @case ('games')
+                                                    <button type="button" wire:click="change('game')" class="rv-b2 is-sm whitespace-nowrap max-md:h-11">{{ __('Games that mine') }}</button>
+                                                    @break
+                                                @default
+                                                    <span class="text-xs text-ink-3">{{ __('No way out this season') }}</span>
+                                            @endswitch
+                                        </div>
+                                        </div>
+                                    </article>
+                                @endforeach
                             </div>
+                        @endforeach
+
+                        {{-- Without a pick the start card holds the same invite (no mutual opponent, all blocked): one button, not two. Next to a start it stands back (finding 7). --}}
+                        @if ($selected !== null)
+                        <div class="self-start" data-test="wizard-invite-more"><livewire:share-button type="opponent-invite" moment="season" :label="__('Invite more opponents')" :downloads="false" secondary wire:key="wizard-invite-more" /></div>
                         @endif
                     </section>
-                </aside>
+                @endif
+
+                {{-- Phone: the start of the selected opponent stays above the tab bar while the list scrolls; a child of the column, not of the list, so sticky can lift it above the list's top. --}}
+                @if ($selected !== null)
+                    <div class="sticky bottom-[calc(var(--tabbar-h,0px)+8px)] z-10 flex flex-col gap-2 rounded-[4px] border border-btc bg-ground p-3 shadow-ring lg:hidden" data-test="wizard-start-phone">
+                        <div class="flex min-w-0 items-center gap-2 text-[13px]">
+                            <b class="min-w-0 truncate" data-test="wizard-start-phone-opponent">{{ $selected->opponent->displayName() }}</b>
+                            <span class="min-w-0 truncate text-xs text-ink-2">{{ $tile['name'] }} {{ $this->modeLabel($tile['slug'], $startMode) }}</span>
+                            <b class="ml-auto font-display text-[16px] whitespace-nowrap text-btc-hi tabular-nums">{{ __(':sats sats', ['sats' => $sats($tile['modes'][$startMode])]) }}</b>
+                        </div>
+                        {{-- The name stands left of the sats: the button keeps the short verb (finding 2). --}}
+                        <a href="{{ $this->startUrl($selected->opponent) }}" class="rv-b h-12 w-full" data-test="wizard-start-button-phone">{{ $startLabel }}</a>
+                    </div>
+                @elseif ($tile !== null && $mode !== null && ! $hyper)
+                    {{-- Phone, nobody fits (no mutual opponent, all blocked): the invite stands in for the start and stays above the tab bar, as the start bar does. --}}
+                    <div class="sticky bottom-[calc(var(--tabbar-h,0px)+8px)] z-10 flex flex-col gap-2 rounded-[4px] border border-btc bg-ground p-3 shadow-ring lg:hidden" data-test="wizard-invite-phone">
+                        <b class="text-[13px]">{{ $lists['mutual'] === [] ? __('Nobody fits yet: invite opponents') : trans_choice('Your :count opponent is blocked right now|All :count opponents are blocked right now', $counts['blocked']) }}</b>
+                        <div class="{{ $inviteWide }}" data-test="wizard-invite"><livewire:share-button type="opponent-invite" moment="season" :label="__('Invite opponents')" :downloads="false" wire:key="wizard-invite-phone" /></div>
+                    </div>
+                @endif
             </div>
-        @endif
+
+            {{-- The start card (right column; on a phone after the list, the sticky bar above stands in for it). --}}
+            <aside class="flex min-w-0 flex-col gap-4 lg:col-span-5 xl:col-span-4" aria-label="{{ __('Start the match') }}">
+                <section class="rv-card flex flex-col gap-3 p-4 lg:p-6" data-test="wizard-start">
+                    <h2 class="rv-h2">{{ __('Start the match') }}</h2>
+                    @if ($tile === null || $mode === null)
+                        <p class="m-0 text-[13px] text-ink-2" data-test="wizard-start-pending">{{ $tile === null ? __('Pick a game, then a mode.') : __('Pick a mode.') }}</p>
+                    @elseif ($hyper)
+                        <b class="font-display text-[30px] leading-tight text-btc-hi tabular-nums">{{ __(':sats sats', ['sats' => $sats($tile['modes'][$mode])]) }}</b>
+                        <span class="rv-m">{{ __('per winner') }}</span>
+                        <a href="{{ $this->startUrl(null) }}" class="rv-b h-[52px] w-full" data-test="wizard-start-button" data-target="hyper">{{ __('Sit down') }}</a>
+                    @elseif ($selected !== null)
+                        @php $cubes = $this->cubes($selected); @endphp
+                        <div class="flex min-w-0 items-center gap-3">
+                            <x-avatar :user="$viewer" :size="32" class="shrink-0 rounded-full" />
+                            <span class="text-xs text-ink-2">{{ __('against') }}</span>
+                            <x-avatar :user="$selected->opponent" :size="32" class="shrink-0 rounded-full" />
+                            <span class="flex min-w-0 flex-col"><b class="truncate text-[14px]" data-test="wizard-start-opponent">{{ $selected->opponent->displayName() }}</b><span class="truncate text-xs text-ink-2">{{ $tile['name'] }} {{ $this->modeLabel($tile['slug'], $startMode) }}</span></span>
+                            <span class="ml-auto flex shrink-0 flex-col items-center rounded-[4px] border border-dashed border-btc px-2 py-1 text-btc" data-test="wizard-start-block"><span class="text-[10px]">{{ __('Block') }}</span><b class="font-display text-[18px] leading-none">{{ $this->nextBlock }}</b></span>
+                        </div>
+                        <b class="font-display text-[30px] leading-tight text-btc-hi tabular-nums" data-test="wizard-start-sats">{{ __(':sats sats', ['sats' => $sats($tile['modes'][$startMode])]) }}</b>
+                        <span class="rv-m -mt-2">{{ __('per winner') }}</span>
+                        <a href="{{ $this->startUrl($selected->opponent) }}" class="rv-b h-[52px] w-full" data-test="wizard-start-button" data-target="{{ $offline ? 'correspondence' : ($this->startsChallenge() ? 'challenge' : 'queue') }}">{{ $startLabel }}</a>
+                        @if ($offline)
+                            {{-- The picked opponent is not on the site: the queue would pair a stranger, so the start is the correspondence challenge; the queue stays one tap away. --}}
+                            <p class="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-2" data-test="wizard-start-offline">{{ __(':name is not online right now.', ['name' => $selected->opponent->displayName()]) }} <a href="{{ route('board.lobby', $tile['slug']) }}" class="rv-lk inline-flex min-h-11 items-center" data-test="wizard-start-queue">{{ __('Join the rated queue instead') }}</a></p>
+                        @elseif (! $this->startsChallenge())
+                            <p class="m-0 text-xs text-ink-2" data-test="wizard-start-queue-note">{{ __('The rated queue pairs you with a mutual opponent who is online.') }}</p>
+                        @endif
+                        <ul class="m-0 grid list-none grid-cols-2 gap-1.5 p-0" data-test="wizard-start-checks">
+                            @foreach ($cubes as $key => $state)
+                                <li class="flex min-h-8 min-w-0 items-center gap-1.5 rounded-[4px] border px-2 text-xs {{ $cubeClass($state) }}" data-cube="{{ $key }}" data-state="{{ $state }}">
+                                    <x-icon :name="$state === 'once' ? 'link' : 'check'" :size="12" class="shrink-0" /><span class="truncate text-ink">{{ $cubeMeta[$key][1] }}</span>
+                                </li>
+                            @endforeach
+                            @if ($this->moves !== null)
+                                <li class="flex min-h-8 min-w-0 items-center gap-1.5 rounded-[4px] border border-line px-2 text-xs text-ink-2" data-test="wizard-moves"><span class="truncate">{{ __('counts from move :moves', ['moves' => $this->moves]) }}</span></li>
+                            @endif
+                        </ul>
+                        @if ($selected->status === RatedPairVerdict::FITS_ONCE)
+                            <p class="m-0 text-xs text-btc" data-test="wizard-start-once">{{ __('Same circle: this block is your only one together this season.') }}</p>
+                        @endif
+                        @if ($tile['kind'] === 'chess')
+                            {{-- The rated chess challenge to this opponent (chessChallengeUrl()). --}}
+                            <div data-test="wizard-chess-challenge-slot" data-ready="{{ $this->chessChallengeUrl === null ? 'false' : 'true' }}" hidden></div>
+                        @endif
+                    @else
+                        @php $nobody = $lists['mutual'] === []; @endphp
+                        <div class="flex flex-col gap-3" data-test="wizard-empty" data-empty="{{ $nobody ? 'no-mutual' : 'all-blocked' }}">
+                            @if ($nobody)
+                                {{-- No mutual opponent (T10): the real counts, then the Nostr invite (P5) in the start button's place. --}}
+                                @php $coverage = $this->listCoverage; @endphp
+                                <b class="text-[15px]">{{ __('Nobody fits yet: invite opponents') }}</b>
+                                <p class="m-0 text-[13px] text-ink-2">{{ __('Whoever lists you back stands here with a challenge.') }}</p>
+                                <ul class="m-0 flex list-none flex-wrap gap-2 p-0 text-[13px]" data-test="wizard-real-counts">
+                                    <li class="inline-flex min-h-9 items-center gap-2 rounded-[4px] border border-line px-3 whitespace-nowrap">{{ trans_choice(':count mutual opponent|:count mutual opponents', 0) }}</li>
+                                    <li class="inline-flex min-h-9 items-center gap-2 rounded-[4px] border border-line px-3" data-test="wizard-list-coverage">{{ __(':count of :total Trusted players keep an opponent list', ['count' => $coverage['with_list'], 'total' => $coverage['trusted']]) }}</li>
+                                </ul>
+                            @else
+                                <b class="text-[15px]">{{ trans_choice('Your :count opponent is blocked right now|All :count opponents are blocked right now', $counts['blocked']) }}</b>
+                                <ul class="m-0 flex list-none flex-wrap gap-2 p-0 text-[13px]" aria-label="{{ __('What blocks them') }}" data-test="wizard-blocked-breakdown">
+                                    @foreach ($this->blockedBreakdown($groups) as $chip)
+                                        <li class="inline-flex min-h-9 items-center gap-2 rounded-[4px] border border-live-ring px-3" data-group="{{ $chip['group'] }}"><x-icon :name="$groupMeta[$chip['group']][0]" :size="14" class="shrink-0 text-loss" />{{ $chip['text'] }}</li>
+                                    @endforeach
+                                </ul>
+                            @endif
+                            {{-- The invite before its preview: at 1024 the preview pushed it below the fold. --}}
+                            <div class="{{ $inviteWide }}" data-test="wizard-invite"><livewire:share-button type="opponent-invite" moment="season" :label="__('Invite opponents')" :downloads="false" :wire:key="'wizard-invite-'.($nobody ? 'empty' : 'blocked')" /></div>
+                            @if (filled($viewer->npub))
+                                {{-- The note the invite posts (SharePosts `opponent-invite`), shown before it is signed (finding 6). --}}
+                                <figure class="m-0 flex flex-col gap-2 rounded-[4px] border border-line bg-ground p-3" aria-label="{{ __('Your note on Nostr') }}" data-test="wizard-note-preview">
+                                    <span class="flex min-w-0 items-center gap-2"><x-avatar :user="$viewer" :size="24" class="shrink-0 rounded-full" /><b class="truncate text-[13px]">{{ $viewer->displayName() }}</b></span>
+                                    <blockquote class="m-0 text-[13px] leading-snug">{{ __('Add me as an opponent on TWENTY ONE Esports, then we mine :season together.', ['season' => BadgeCopy::season(Seasons::live()->slug)]) }}</blockquote>
+                                    <span class="text-xs text-btc-hi [overflow-wrap:anywhere]">{{ route('mining.invite', $viewer->npub) }}</span>
+                                </figure>
+                            @endif
+                            @unless ($nobody)
+                                <a href="#wizard-opponents-h" class="rv-b2 w-full">{{ __('See the blocks') }}</a>
+                            @endunless
+                        </div>
+                    @endif
+                </section>
+            </aside>
+        </div>
     @endif
 </div>

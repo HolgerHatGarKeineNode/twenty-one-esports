@@ -55,13 +55,21 @@ new class extends Component {
     #[Locked]
     public bool $note = true;
 
-    public function mount(User $player, bool $inline = false, bool $afterGame = false, bool $ratedNext = true, bool $note = true): void
+    /**
+     * The add as the page's one primary action, full width, its label short ("Add as opponent", "Accept the request")
+     * because the page names the player above it: the opponent invite landing (/mining/invite, P6 jury finding 4).
+     */
+    #[Locked]
+    public bool $primary = false;
+
+    public function mount(User $player, bool $inline = false, bool $afterGame = false, bool $ratedNext = true, bool $note = true, bool $primary = false): void
     {
         $this->playerId = $player->id;
         $this->inline = $inline;
         $this->afterGame = $afterGame;
         $this->ratedNext = $ratedNext;
         $this->note = $note;
+        $this->primary = $primary;
     }
 
     /**
@@ -194,8 +202,10 @@ new class extends Component {
                                 class="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center rounded-md px-3 text-[13px] text-ink-2 hover:text-ink disabled:cursor-wait disabled:opacity-70">{{ __('Remove') }}</button>
                     @else
                         <button type="button" @if ($warning) x-ref="addButton" x-on:click="confirming = true; $nextTick(() => $refs.cancelAdd.focus())" x-bind:aria-expanded="confirming" @else x-on:click="run('prepareAdd', 'add')" @endif x-bind:disabled="busy" data-test="opponent-add"
-                                @class(['btn-w inline-flex min-w-0 cursor-pointer items-center justify-center gap-2 rounded-md border border-line bg-well px-4 text-[13px] font-bold text-ink disabled:cursor-wait disabled:opacity-70', 'h-11 whitespace-nowrap' => ! $afterGame, 'min-h-11 py-2 text-left' => $afterGame])>
-                            <x-icon name="shield-check" :size="16" class="shrink-0 text-proof" /><span @class(['truncate' => ! $afterGame, 'min-w-0 [overflow-wrap:anywhere]' => $afterGame])>{{ $theirs ? __('Accept :name\'s request', ['name' => $name]) : ($inline ? __('Add :name as opponent', ['name' => $name]) : __('Add as opponent')) }}</span>
+                                @class(['inline-flex min-w-0 cursor-pointer items-center justify-center gap-2 disabled:cursor-wait disabled:opacity-70',
+                                    'btn-w rounded-md border border-line bg-well px-4 text-[13px] font-bold text-ink' => ! $primary, 'rv-b h-12 w-full' => $primary,
+                                    'h-11 whitespace-nowrap' => ! $afterGame && ! $primary, 'min-h-11 py-2 text-left' => $afterGame]) data-look="{{ $primary ? 'primary' : 'secondary' }}">
+                            <x-icon name="shield-check" :size="16" @class(['shrink-0', 'text-proof' => ! $primary]) /><span @class(['truncate' => ! $afterGame, 'min-w-0 [overflow-wrap:anywhere]' => $afterGame])>{{ $primary ? ($theirs ? __('Accept the request') : __('Add as opponent')) : ($theirs ? __('Accept :name\'s request', ['name' => $name]) : ($inline ? __('Add :name as opponent', ['name' => $name]) : __('Add as opponent'))) }}</span>
                         </button>
                     @endif
                 </div>

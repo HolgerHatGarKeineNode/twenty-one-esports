@@ -3,10 +3,12 @@
 use App\Models\User;
 use App\Support\Badges\BadgeCopy;
 use App\Support\PageMeta;
+use App\Support\SeasonChain\Opponents;
 use App\Support\SeasonChain\Seasons;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
 use Livewire\Component;
 
 /*
@@ -40,6 +42,25 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
         return User::query()->findOrFail($this->inviterId);
     }
 
+    /**
+     * Where the signed-in reader stands with the inviter (Opponents::relation()): `none` before the add, `listed` while
+     * the inviter has not listed back, `lists-you` when the inviter lists the reader already, `mutual` once both do.
+     */
+    #[Computed]
+    public function relation(): string
+    {
+        $viewer = auth()->user();
+
+        return $viewer instanceof User && $viewer->id !== $this->inviterId ? app(Opponents::class)->relation($viewer, $this->inviter) : 'none';
+    }
+
+    /** The add in the opponent button changes the steps: render again. */
+    #[On('opponent-list-changed')]
+    public function listsChanged(): void
+    {
+        unset($this->relation);
+    }
+
     public function seasonName(): string
     {
         return BadgeCopy::season(Seasons::live()?->slug ?? Seasons::latest()?->slug ?? 'pre-season');
@@ -65,6 +86,8 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
     $name = $inviter->displayName();
     $own = $viewer instanceof User && $viewer->id === $inviter->id;
     $wizard = route('mining', ['opponent' => $inviter->npub]);
+    $relation = $own ? 'none' : $this->relation;
+    $added = in_array($relation, ['listed', 'mutual'], true);
 @endphp
 
 <div class="flex grow flex-col items-center px-4 pt-6 pb-10 lg:px-12 lg:pt-12" data-test="mining-invite" data-state="{{ $own ? 'own' : ($viewer instanceof User ? 'player' : 'guest') }}">
@@ -79,18 +102,29 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
 
         <h1 id="mining-invite-h" class="rv-h2 [overflow-wrap:anywhere]">{{ $own ? __('Your invite to :season', ['season' => $this->seasonName()]) : __(':name wants to mine :season with you', ['name' => $name, 'season' => $this->seasonName()]) }}</h1>
 
-        {{-- The two steps, as chips, not a paragraph. --}}
-        <ol class="m-0 flex list-none flex-wrap gap-2 p-0 text-[13px]" aria-label="{{ __('How it works') }}">
-            <li class="inline-flex min-h-9 items-center gap-2 rounded-[4px] border border-line px-3"><x-icon name="user" :size="14" class="shrink-0 text-btc" />{{ __('Add each other as opponents') }}</li>
-            <li class="inline-flex min-h-9 items-center gap-2 rounded-[4px] border border-line px-3"><x-icon name="mining" :size="14" class="shrink-0 text-btc" />{{ __('Play rated, mine the next block') }}</li>
+        {{-- The two steps, as chips, not a paragraph; they tick off as the reader and the inviter list each other (P6 jury, finding 4). --}}
+        <ol class="m-0 flex list-none flex-wrap gap-2 p-0 text-[13px]" aria-label="{{ __('How it works') }}" data-test="mining-invite-steps" data-relation="{{ $relation }}">
+            <li @class(['inline-flex min-h-9 items-center gap-2 rounded-[4px] border px-3 py-1.5', 'border-win-ring' => $added, 'border-line' => ! $added]) data-test="mining-invite-step-add" data-done="{{ $added ? 'true' : 'false' }}">
+                <x-icon :name="$added ? 'check' : 'user'" :size="14" @class(['shrink-0', 'text-win' => $added, 'text-btc' => ! $added]) />{{ __('Add each other as opponents') }}
+            </li>
+            <li @class(['inline-flex min-h-9 min-w-0 items-center gap-2 rounded-[4px] border px-3 py-1.5 leading-snug', 'border-win-ring' => $relation === 'mutual', 'border-btc' => $relation === 'listed', 'border-line' => ! in_array($relation, ['mutual', 'listed'], true)]) data-test="mining-invite-step-mine">
+                @if ($relation === 'mutual')
+                    <x-icon name="check" :size="14" class="shrink-0 text-win" />{{ __('You can mine together') }}
+                @elseif ($relation === 'listed')
+                    <x-icon name="clock" :size="14" class="shrink-0 text-btc" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ __('Now waiting for :name', ['name' => $name]) }}</span>
+                @else
+                    <x-icon name="mining" :size="14" class="shrink-0 text-btc" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ __('Play rated, mine the next block') }}</span>
+                @endif
+            </li>
         </ol>
 
         @if ($own)
             <p class="m-0 text-[13px] text-ink-2" data-test="mining-invite-own">{{ __('Players who open this link can add you as an opponent with one tap.') }}</p>
             <a href="{{ route('mining') }}" @navigate(route('mining')) class="rv-b self-start" data-test="mining-invite-wizard">{{ __('Open the wizard') }}</a>
         @elseif ($viewer instanceof User)
-            <livewire:opponent-button :player="$inviter" :inline="true" :key="'mining-invite-'.$inviter->id" />
-            <a href="{{ $wizard }}" @navigate($wizard) class="rv-b self-start" data-test="mining-invite-wizard"><x-icon name="mining" :size="16" class="shrink-0" />{{ __('On to the wizard') }}</a>
+            {{-- The add is the one primary until both list each other; then the wizard is. --}}
+            <livewire:opponent-button :player="$inviter" :inline="true" :primary="true" :key="'mining-invite-'.$inviter->id" />
+            <a href="{{ $wizard }}" @navigate($wizard) @class(['self-start', 'rv-b' => $relation === 'mutual', 'rv-b2' => $relation !== 'mutual']) data-test="mining-invite-wizard" data-look="{{ $relation === 'mutual' ? 'primary' : 'secondary' }}"><x-icon name="mining" :size="16" class="shrink-0" />{{ __('On to the wizard') }}</a>
         @else
             {{-- Guest: log in here first; the login comes back to this page (url.intended). --}}
             <div data-test="mining-invite-login"><x-nostr-login class="flex flex-col gap-3">

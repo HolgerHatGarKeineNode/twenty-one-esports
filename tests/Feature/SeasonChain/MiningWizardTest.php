@@ -23,6 +23,7 @@ use App\Support\Board\BoardGameService;
 use App\Support\Board\RatedBoard;
 use App\Support\Nostr\NostrKeys;
 use App\Support\Nostr\SignedEvent;
+use App\Support\Notifications\OnSite;
 use App\Support\SeasonChain\ChainDraft;
 use App\Support\SeasonChain\Opponents;
 use App\Support\SeasonChain\SeasonChains;
@@ -137,15 +138,42 @@ test('the wizard: a guest sees the login card, and the page survives a roundtrip
     Livewire::test('pages::mining')->call('$refresh')->assertOk()->assertSee('data-empty="guest"', false);
 });
 
-test('the wizard: a player below the minimum sees his rank against it and the ways up, no game tiles', function () {
+test('the wizard: a player below the minimum sees one rank meter, the one way up and the games as the goal, no strip', function () {
     miningWizardSeason();
     [$ana] = miningWizardPlayer('ana', 40);
 
-    miningWizardOpen($ana, [])
+    $html = miningWizardOpen($ana, [])
         ->assertSee('data-state="not-trusted"', false)->assertSee('data-empty="not-trusted"', false)
-        ->assertSee('Rank 40 · Trusted from 50')->assertSee('not Trusted yet')
-        ->assertSee(route('settings.opponents').'#trust', false)->assertSee('data-type="opponent-invite"', false)
-        ->assertDontSee('data-test="wizard-games"', false);
+        ->assertSee('data-test="wizard-rank-meter" data-rank="40"', false)->assertSee('10 more to Trusted')
+        ->assertSee('A member or a Trusted player lists you as an opponent')->assertDontSee('A member lists you')
+        ->assertSee(route('settings.opponents').'#trust', false)
+        ->assertDontSee('data-test="wizard-path"', false)->assertDontSee('data-test="wizard-path-phone"', false)
+        ->assertDontSee('data-test="wizard-games"', false)->assertDontSee('data-test="wizard-game"', false)
+        ->getContent();
+
+    // One invite, and the games that mine with their sats as tiles that pick nothing.
+    expect(substr_count($html, 'data-type="opponent-invite"'))->toBe(1)
+        ->and($html)->toContain('Invite players')
+        ->and($html)->toMatch('/data-test="wizard-goal-game" data-game="chess".*?up to [\d,.]+ sats/s')
+        ->and($html)->not->toContain('Rank 40 · Trusted from 50');
+});
+
+test('the wizard: a Trusted player\'s strip says members and Trusted players raise the rank, below lg as one chip row and a one-line stepper', function () {
+    miningWizardSeason();
+    [$ana, $ben, $cleo] = [miningWizardPlayer('ana'), miningWizardPlayer('ben'), miningWizardPlayer('cleo')];
+    miningWizardMutual($ana, $ben);
+    miningWizardAdds($cleo, $ana);
+
+    $html = miningWizardOpen($ana[0])
+        ->assertSee('A member or a Trusted player lists you as an opponent. Games do not count.')->assertDontSee('A member lists you')
+        ->assertSee('data-test="wizard-path-phone"', false)->assertSee('1 mutual')->assertSee('1 request')
+        ->assertSee('Step 4 of 4 · Start the match')->assertSee('data-test="wizard-change-game-phone"', false)->assertSee('data-test="wizard-change-mode-phone"', false)
+        ->getContent();
+
+    // The rank chip: the number against the minimum, its words for a screen reader.
+    expect($html)->toMatch('/data-test="wizard-path-phone-rank".*?80\/50/s');
+
+    miningWizardOpen($ana[0], [])->assertSee('Step 1 of 4 · Game to play')->assertSee('id="wizard-games-h" class="rv-h2">Game to play<', false);
 });
 
 test('the wizard: the path strip counts the mutual list and the open requests', function () {
@@ -279,36 +307,83 @@ test('the wizard: the cards stand fitting first, then once, then blocked grouped
 
     expect($groups[1])->toBe(['fits', 'once', 'list', 'trust'])
         ->and($counts[1])->toBe(['1', '1', '1', '1'])
-        ->and($html)->toMatch('/data-test="wizard-summary-fits"><b[^>]*>1</')
-        ->and($html)->toMatch('/data-test="wizard-summary-once"><b[^>]*>1</')
-        ->and($html)->toMatch('/data-test="wizard-summary-blocked"><b[^>]*>2</')
-        ->and(substr_count($html, 'data-cube="trust" data-state="'))->toBe(4 + 1);
+        ->and($html)->toMatch('/data-test="wizard-summary-fits" data-count="1">(?:<!--\[if BLOCK\]><!\[endif\]-->)?<b class="font-display[^>]*>1</')
+        ->and($html)->toMatch('/data-test="wizard-summary-once" data-count="1">(?:<!--\[if BLOCK\]><!\[endif\]-->)?<b class="font-display[^>]*>1</')
+        ->and($html)->toMatch('/data-test="wizard-summary-blocked" data-count="2">(?:<!--\[if BLOCK\]><!\[endif\]-->)?<b class="font-display[^>]*>2</')
+        ->and(substr_count($html, 'data-cube="trust" data-state="'))->toBe(4 + 1)
+        // The group header carries its word next to the icon and the count.
+        ->and($html)->toMatch('/data-group="trust".*?<span>Not Trusted yet<\/span>/s')
+        // "checked now" once per screen.
+        ->and(substr_count($html, 'checked now'))->toBe(1);
 });
 
-test('the wizard: the start card of a board game in correspondence challenges that opponent, a live mode joins the rated queue', function () {
+test('the wizard: a zero count reads in the body font, never as a display figure', function () {
     miningWizardSeason();
     [$ana, $ben] = [miningWizardPlayer('ana'), miningWizardPlayer('ben')];
     miningWizardMutual($ana, $ben);
 
-    miningWizardOpen($ana[0])
-        ->assertSee('data-target="queue"', false)->assertSee(route('board.lobby', Blockli::SLUG), false)
-        ->assertSee('Join the rated queue')->assertSee('data-test="wizard-start-sats"', false);
+    $html = miningWizardOpen($ana[0])->getContent();
 
-    $correspondence = miningWizardOpen($ana[0], ['game' => Blockli::SLUG, 'mode' => BoardGame::CORRESPONDENCE]);
-    $correspondence->assertSee('data-target="challenge"', false)
-        ->assertSee(e(route('board.correspondence', [Blockli::SLUG, 'to' => $ben[0]->npub])), false)
-        ->assertSee('Challenge ben');
+    expect($html)->toMatch('/data-test="wizard-summary-once" data-count="0">(?:<!--\[if BLOCK\]><!\[endif\]-->)?<b class="text-\[13px\] font-normal">0</')
+        ->and($html)->not->toMatch('/data-count="0">(?:<!--\[if BLOCK\]><!\[endif\]-->)?<b class="font-display/');
+});
+
+test('the wizard: a board opponent on the site leads into the rated queue, one who is not gets the correspondence challenge', function () {
+    miningWizardSeason();
+    [$ana, $ben] = [miningWizardPlayer('ana'), miningWizardPlayer('ben')];
+    miningWizardMutual($ana, $ben);
+    $challenge = e(route('board.correspondence', [Blockli::SLUG, 'to' => $ben[0]->npub]));
+
+    // Not on the site (no page of his visible within 75 s): the queue would pair a stranger, so the start challenges him.
+    $html = miningWizardOpen($ana[0])
+        ->assertSee('data-target="correspondence"', false)->assertSee($challenge, false)
+        ->assertSee('Challenge to correspondence')->assertSee('ben is not online right now.')
+        ->assertSee('data-test="wizard-start-queue"', false)->assertSee(route('board.lobby', Blockli::SLUG), false)
+        ->assertSee('data-online="false"', false)->assertDontSee('data-test="wizard-opponent-online"', false)
+        ->getContent();
+    // The sats are those of the mode the start starts.
+    expect($html)->toMatch('/data-test="wizard-start-sats">[^<]*sats</');
+
+    // On the site: the marker on his card, the queue as the start, and the sentence that says what the queue does.
+    app(OnSite::class)->seen($ben[0]);
+    miningWizardOpen($ana[0])
+        ->assertSee('data-target="queue"', false)->assertSee('Join the rated queue')
+        ->assertSee('data-test="wizard-opponent-online"', false)->assertSee('data-online="true"', false)
+        ->assertSee('The rated queue pairs you with a mutual opponent who is online.')
+        ->assertDontSee('data-test="wizard-start-offline"', false);
+
+    // Correspondence chosen: the challenge, the short verb (the name stands in the opponent row).
+    miningWizardOpen($ana[0], ['game' => Blockli::SLUG, 'mode' => BoardGame::CORRESPONDENCE])
+        ->assertSee('data-target="challenge"', false)->assertSee($challenge, false)
+        ->assertSee('>Challenge</a>', false)->assertDontSee('Challenge ben');
+
+    Livewire::actingAs($ana[0])->test('pages::mining')->call('pickGame', Blockli::SLUG)->call('pickMode', 'blitz')->call('$refresh')->assertOk();
 })->skip(fn () => ! array_key_exists(BoardGame::CORRESPONDENCE, app(GameRegistry::class)->find(Blockli::SLUG)->modes()), 'Blockli has no correspondence mode');
 
 test('the wizard: chess starts the rated challenge to the chosen opponent, live and one move a day', function (string $mode) {
     miningWizardSeason();
-    [$ana, $ben] = [miningWizardPlayer('ana'), miningWizardPlayer('ben')];
+    [$ana, $ben, $cleo] = [miningWizardPlayer('ana', 80, ['root-a', 100]), miningWizardPlayer('ben', 80, ['root-b', 100]), miningWizardPlayer('Satoshis längster Gegnername', 80, ['root-c', 100])];
     miningWizardMutual($ana, $ben);
+    miningWizardMutual($ana, $cleo);
 
-    miningWizardOpen($ana[0], ['game' => 'chess', 'mode' => $mode])
+    $html = miningWizardOpen($ana[0], ['game' => 'chess', 'mode' => $mode])
         ->assertSee('data-target="challenge"', false)
         ->assertSee(e(route('chess.challenge', ['to' => $ben[0]->npub, 'mode' => $mode, 'rated' => 1])), false)
-        ->assertSee('data-test="wizard-chess-challenge-slot" data-ready="true"', false);
+        ->assertSee('data-test="wizard-chess-challenge-slot" data-ready="true"', false)
+        ->getContent();
+
+    // The challenge is built for the selected opponent only: another card picks, it never links his challenge; and the
+    // start keeps the short verb, the name stands next to it (finding 2).
+    $other = miningWizardCard($html, $cleo[0]);
+    expect(substr_count($html, 'data-test="wizard-card-start"'))->toBe(1)
+        ->and($other['html'])->toContain('data-test="wizard-card-pick"')->not->toContain('chess/challenge')
+        ->and($html)->toMatch('/data-test="wizard-start-button-phone">Challenge</')
+        ->and($html)->toMatch('/data-test="wizard-start-button" data-target="challenge">Challenge</');
+
+    // Picking the long name moves the challenge to him, with the same short label.
+    miningWizardOpen($ana[0], ['game' => 'chess', 'mode' => $mode, 'opponent' => $cleo[0]->npub])
+        ->assertSee(e(route('chess.challenge', ['to' => $cleo[0]->npub, 'mode' => $mode, 'rated' => 1])), false)
+        ->assertDontSee('Challenge Satoshis');
 })->with(['blitz', 'correspondence']);
 
 test('the wizard: Hyperbitcoinization shows the conditions of a table and sits down', function () {
@@ -347,14 +422,51 @@ test('the wizard: no mutual opponent puts the invite in place of the start, all 
     [$ana, $ben] = [miningWizardPlayer('ana'), miningWizardPlayer('ben')];
     miningWizardAdds($ana, $ben);
 
+    // Real counts (R13): ana and ben Trusted, ben's list empty, ana's names ben.
     miningWizardOpen($ana[0])->assertSee('data-empty="no-mutual"', false)
-        ->assertSee('data-type="opponent-invite"', false)->assertDontSee('data-test="wizard-start-button"', false);
+        ->assertSee('data-type="opponent-invite"', false)->assertDontSee('data-test="wizard-start-button"', false)
+        ->assertSee('0 mutual opponents')->assertSee('1 of 2 Trusted players keep an opponent list')
+        // The note the invite posts, inline before it is signed: the SharePosts sentence and the landing link, no hashtag.
+        ->assertSee('data-test="wizard-note-preview"', false)
+        ->assertSee('Add me as an opponent on TWENTY ONE Esports, then we mine Season 1 together.')
+        ->assertSee(route('mining.invite', $ana[0]->npub), false);
 
     miningWizardAdds($ben, $ana);
     miningWizardPlay($ana[0], $ben[0]);
 
+    // All blocked: the breakdown chips from the groups, in the start card.
     miningWizardOpen($ana[0])->assertSee('data-empty="all-blocked"', false)->assertSee('Your 1 opponent is blocked right now')
-        ->assertDontSee('data-test="wizard-start-button"', false);
+        ->assertDontSee('data-test="wizard-start-button"', false)
+        ->assertSee('data-test="wizard-blocked-breakdown"', false)->assertSee('1 mined today, free tomorrow 00:00 UTC');
+});
+
+test('the wizard: nobody to check hides the legend and the summary, and the real counts still stand', function () {
+    miningWizardSeason();
+    [$ana, $ben, $cleo] = [miningWizardPlayer('ana'), miningWizardPlayer('ben'), miningWizardPlayer('cleo', 40)];
+    miningWizardAdds($ben, $cleo);
+
+    miningWizardOpen($ana[0])->assertSee('data-test="wizard-no-candidates"', false)
+        ->assertDontSee('data-test="wizard-legend"', false)->assertDontSee('data-test="wizard-summary"', false)
+        ->assertDontSee('checked now')
+        ->assertSee('1 of 2 Trusted players keep an opponent list');
+
+    Livewire::actingAs($ana[0])->test('pages::mining')->call('pickGame', Blockli::SLUG)->call('pickMode', 'blitz')->call('$refresh')->assertOk();
+});
+
+test('the wizard: a same-clan opponent offers an invite of someone outside the clan instead of "no way out"', function () {
+    miningWizardSeason();
+    [$ana, $ben] = [miningWizardPlayer('ana', 80, ['root-a', 100]), miningWizardPlayer('ben', 80, ['root-b', 100])];
+    $clan = Clan::factory()->create(['name' => 'Stackers']);
+    foreach ([$ana[0], $ben[0]] as $player) {
+        ClanMember::query()->create(['clan_id' => $clan->id, 'user_id' => $player->id, 'role' => ClanRole::Member, 'joined_at' => now()]);
+    }
+    miningWizardMutual($ana, $ben);
+
+    $html = miningWizardOpen($ana[0])->assertSee('data-empty="all-blocked"', false)->assertSee('1 same clan')->getContent();
+    $card = miningWizardCard($html, $ben[0]);
+
+    expect($card['html'])->toContain('data-test="wizard-clan-invite"')->toContain('Invite someone outside Stackers')
+        ->toContain('data-look="secondary"')->not->toContain('No way out');
 });
 
 test('the wizard: another player\'s rank number shows only between players who list each other or when he asked you', function () {

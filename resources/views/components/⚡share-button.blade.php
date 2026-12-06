@@ -36,12 +36,17 @@ new class extends Component {
     #[Locked]
     public bool $downloads = true;
 
-    public function mount(string $type, string $moment, ?string $label = null, bool $downloads = true): void
+    /** The outlined secondary look (`rv-b2`) where the page's primary action stands next to the post (the /mining wizard). */
+    #[Locked]
+    public bool $secondary = false;
+
+    public function mount(string $type, string $moment, ?string $label = null, bool $downloads = true, bool $secondary = false): void
     {
         $this->type = $type;
         $this->moment = $moment;
         $this->label = $label;
         $this->downloads = $downloads;
+        $this->secondary = $secondary;
     }
 
     /**
@@ -124,8 +129,9 @@ new class extends Component {
         <div class="flex min-w-0 flex-col gap-2" data-test="share-button" data-type="{{ $type }}"
              x-data="sharePost({ pubkey: @js(auth()->user()->pubkey), relays: @js(ProfileBadges::browserRelays()), messages: @js([...SignerMessages::labels(), 'notPosted' => __('None of your relays took the post. Try again later.'), 'changed' => __('The post changed since you opened it. Check it again, then sign.')]), preview: @js($this->preview) })">
             <div class="flex min-w-0 flex-wrap items-center gap-2">
-                <button type="button" x-on:click="open()" x-show="step !== 'done'" x-bind:disabled="step !== 'idle'" data-test="share-post"
-                        class="btn-p inline-flex h-11 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-md bg-btc px-4 text-[13px] font-bold whitespace-nowrap text-on-btc disabled:cursor-default disabled:opacity-80">
+                <button type="button" x-on:click="open()" x-show="step !== 'done'" x-bind:disabled="step !== 'idle'" data-test="share-post" data-look="{{ $secondary ? 'secondary' : 'primary' }}"
+                        @class(['inline-flex h-11 min-w-0 cursor-pointer items-center justify-center gap-2 px-4 text-[13px] whitespace-nowrap disabled:cursor-default disabled:opacity-80',
+                            'btn-p rounded-md bg-btc font-bold text-on-btc' => ! $secondary, 'rv-b2' => $secondary])>
                     <x-icon name="send" :size="16" class="shrink-0" />
                     <span class="truncate" x-text="step === 'opening' ? @js(__('Preparing…')) : @js($label ?? __('Post on Nostr'))">{{ $label ?? __('Post on Nostr') }}</span>
                 </button>

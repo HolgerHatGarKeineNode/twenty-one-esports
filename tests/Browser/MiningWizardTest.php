@@ -8,6 +8,7 @@ use App\Models\TrustRun;
 use App\Models\User;
 use App\Support\Nostr\NostrKeys;
 use App\Support\Nostr\SignedEvent;
+use App\Support\Notifications\OnSite;
 use App\Support\SeasonChain\AnchoredTrustFacts;
 use App\Support\SeasonChain\Opponents;
 use App\Support\SeasonChain\SeasonChains;
@@ -169,6 +170,7 @@ const MINING_WIZARD_READ = <<<'JS'
         groups: [...root.querySelectorAll('[data-test=wizard-group]')].map((el) => el.dataset.group + ':' + el.querySelectorAll('[data-test=wizard-opponent]').length),
         summary: ['fits', 'once', 'blocked'].map((k) => document.querySelector('[data-test=wizard-summary-' + k + '] b')?.textContent.trim()),
         height: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
+        card: (() => { const c = [...root.querySelectorAll('[data-test=wizard-opponent]')].find(shown); return c ? Math.round(c.getBoundingClientRect().top + window.scrollY) : null; })(),
         url: location.pathname + location.search,
         sticky: (() => { const bar = document.querySelector('[data-test=wizard-start-phone]'); if (!shown(bar)) return null; const cs = getComputedStyle(bar); let el = bar.parentElement, clip = null; while (el) { const o = getComputedStyle(el); if (['hidden','auto','scroll','clip'].includes(o.overflowY) || ['hidden','auto','scroll','clip'].includes(o.overflowX)) { clip = name(el) + ' ' + o.overflowX + '/' + o.overflowY; break; } el = el.parentElement; } const r = bar.getBoundingClientRect(), pr = bar.parentElement.getBoundingClientRect(); return { position: cs.position, bottom: cs.bottom, clip, bar: [Math.round(r.top), Math.round(r.bottom)], parent: [name(bar.parentElement), Math.round(pr.top), Math.round(pr.bottom)], next: bar.nextElementSibling ? name(bar.nextElementSibling) : null, scrollY: window.scrollY, vv: window.visualViewport?.height }; })(),
     };
@@ -177,6 +179,8 @@ JS;
 
 test('the wizard flow: game, mode, opponent, the verdicts and the start link, quiet on the first load and after a round trip, and a legacy chain anchor moves to /mining/chain', function () {
     ['viewer' => $viewer, 'fits' => $fits] = mwBrowserLeague();
+    // The fitting opponent has a page open (OnSite): the live start is the rated queue, not the correspondence challenge.
+    app(OnSite::class)->seen($fits);
     $page = mwBrowserOpen($viewer, route('mining', absolute: false), 1440, 900);
 
     // Positive control: a thrown error and a failed answer reach the collector on this very page.
@@ -227,44 +231,56 @@ test('the wizard flow: game, mode, opponent, the verdicts and the start link, qu
 
 test('the wizard fits every width from 390 to 1920 in German for an admin: no overflow, no squeezed or spilled text, the start button in the first screen', function () {
     ['viewer' => $viewer, 'fits' => $fits] = mwBrowserLeague();
-    $path = route('mining', ['game' => Blockli::SLUG, 'mode' => 'blitz', 'opponent' => $fits->npub], false);
+    // Blockli with the long-named opponent offline (the longest start label, "Zur Fernpartie herausfordern"), and rated
+    // chess to him (the label that clipped at 390 before, P6 jury finding 2).
+    $paths = [
+        'blockli' => route('mining', ['game' => Blockli::SLUG, 'mode' => 'blitz', 'opponent' => $fits->npub], false),
+        'chess' => route('mining', ['game' => 'chess', 'mode' => 'blitz', 'opponent' => $fits->npub], false),
+    ];
     $found = [];
     $reads = [];
 
-    foreach ([[390, 844], [1024, 768], [1280, 800], [1440, 900], [1600, 900], [1920, 1080]] as [$width, $height]) {
-        $page = mwBrowserOpen($viewer, $path, $width, $height);
-        $read = $page->evaluate(MINING_WIZARD_READ);
-        $read['squeezed'] = $page->evaluate(BrowserConsole::SQUEEZED, ['[data-test=mining-wizard]']);
-        $read['spilled'] = $page->evaluate(BrowserConsole::SPILLED, ['[data-test=mining-wizard]']);
-        $read['loud'] = mwBrowserLoud($page);
-        $reads["{$width}x{$height}"] = $read;
+    foreach ($paths as $state => $path) {
+        foreach ([[390, 844], [1024, 768], [1280, 800], [1440, 900], [1600, 900], [1920, 1080]] as [$width, $height]) {
+            $page = mwBrowserOpen($viewer, $path, $width, $height);
+            $read = $page->evaluate(MINING_WIZARD_READ);
+            $read['squeezed'] = $page->evaluate(BrowserConsole::SQUEEZED, ['[data-test=mining-wizard]']);
+            $read['spilled'] = $page->evaluate(BrowserConsole::SPILLED, ['[data-test=mining-wizard]']);
+            $read['loud'] = mwBrowserLoud($page);
+            $reads["{$state} {$width}x{$height}"] = $read;
 
-        if (($dir = getenv('MINING_WIZARD_SHOTS')) !== false && $dir !== '') {
-            File::ensureDirectoryExists($dir);
-            $page->screenshot(false, 'mining-wizard-tmp');
-            File::move(Screenshot::path('mining-wizard-tmp'), $dir."/mining-wizard-{$width}x{$height}-de-admin.png");
-        }
+            if (($dir = getenv('MINING_WIZARD_SHOTS')) !== false && $dir !== '') {
+                File::ensureDirectoryExists($dir);
+                $page->screenshot(false, 'mining-wizard-tmp');
+                File::move(Screenshot::path('mining-wizard-tmp'), $dir."/mining-wizard-{$state}-{$width}x{$height}-de-admin.png");
+            }
 
-        $problems = array_filter([
-            'lang' => $read['lang'] !== 'de' ? $read['lang'] : null,
-            'overflow' => $read['overflow'] > 0 ? $read['overflow'] : null,
-            'wide' => $read['wide'] ?: null,
-            'squeezed' => $read['squeezed'] ?: null,
-            'spilled' => $read['spilled'] ?: null,
-            'start' => $read['start'] === null ? 'missing' : ($read['start']['bottom'] > $read['fold'] ? "bottom {$read['start']['bottom']} below the fold {$read['fold']}" : null),
-            'start wraps' => $read['start'] !== null && $read['start']['height'] > 56 ? $read['start']['height'] : null,
-            'loud' => $read['loud'] ?: null,
-        ]);
-        if ($problems !== []) {
-            $found["{$width}x{$height}"] = $problems;
+            $problems = array_filter([
+                'lang' => $read['lang'] !== 'de' ? $read['lang'] : null,
+                'overflow' => $read['overflow'] > 0 ? $read['overflow'] : null,
+                'wide' => $read['wide'] ?: null,
+                'squeezed' => $read['squeezed'] ?: null,
+                'spilled' => $read['spilled'] ?: null,
+                'start' => $read['start'] === null ? 'missing' : ($read['start']['bottom'] > $read['fold'] ? "bottom {$read['start']['bottom']} below the fold {$read['fold']}" : null),
+                'start wraps' => $read['start'] !== null && $read['start']['height'] > 56 ? $read['start']['height'] : null,
+                'loud' => $read['loud'] ?: null,
+            ]);
+            if ($problems !== []) {
+                $found["{$state} {$width}x{$height}"] = $problems;
+            }
         }
     }
 
-    fwrite(STDERR, 'mining wizard widths: '.json_encode(array_map(fn (array $r): array => ['start' => $r['start'], 'fold' => $r['fold'], 'overflow' => $r['overflow'], 'height' => $r['height'], 'sticky' => $r['sticky']], $reads), JSON_UNESCAPED_UNICODE).PHP_EOL);
+    fwrite(STDERR, 'mining wizard widths: '.json_encode(array_map(fn (array $r): array => ['start' => $r['start'], 'card' => $r['card'], 'fold' => $r['fold'], 'overflow' => $r['overflow'], 'height' => $r['height'], 'sticky' => $r['sticky']], $reads), JSON_UNESCAPED_UNICODE).PHP_EOL);
 
     expect($found)->toBe([])
-        ->and($reads['1440x900']['start']['bottom'])->toBeLessThanOrEqual(900)
-        ->and($reads['390x844']['start']['bottom'])->toBeLessThanOrEqual(844);
+        ->and($reads['blockli 390x844']['start']['text'])->toBe('Zur Fernpartie herausfordern')
+        ->and($reads['chess 390x844']['start']['text'])->toBe('Herausfordern')
+        ->and($reads['chess 1440x900']['start']['text'])->toBe('Herausfordern');
+    // The first opponent card on a phone inside the first 600 px (P6 jury finding 1: it stood at 902).
+    foreach (['blockli 390x844', 'chess 390x844'] as $key) {
+        expect($reads[$key]['card'])->toBeLessThanOrEqual(600, "{$key}: first card top");
+    }
 });
 
 /** "Mine Season 1" on home and the wizard's invite in place of the start (P5): box, fold, overflow, squeeze and spill. */
