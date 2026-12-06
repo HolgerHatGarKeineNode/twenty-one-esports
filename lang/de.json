@@ -434,7 +434,6 @@
     "Daily chess :number · you play Black, their move.": "Fernschach :number · du spielst Schwarz, dein Gegner ist am Zug.",
     "Daily chess :number · you play White, your move.": "Fernschach :number · du spielst Weiß, du bist am Zug.",
     "Daily chess :number: :hours h left": "Fernschach :number: noch :hours h",
-    "Daily chess · Casual · open until :at": "Fernschach · Casual · offen bis :at",
     "Daily chess · Casual · you play :color": "Fernschach · Casual · du spielst :color",
     "Daily chess, one move a day, comes with the next release.": "Fernschach, ein Zug pro Tag, kommt mit der nächsten Version.",
     "Daily chess, or a friend who is online": "Fernschach, oder ein Freund, der online ist",
@@ -9936,6 +9935,8 @@
     "Manage the list in Settings": "Liste in den Einstellungen verwalten",
     "See the requests in Settings": "Anfragen in den Einstellungen ansehen",
     "Add a second opponent in Settings": "Zweiten Gegner in den Einstellungen hinzufügen",
+    "Daily chess · :type · you play :color": "Fernschach · :type · du spielst :color",
+    "Daily chess · :type · open until :at": "Fernschach · :type · offen bis :at",
     "Nudge by DM": "Per DM anstupsen",
     "Nudge :name by DM": ":name per DM anstupsen"
 }

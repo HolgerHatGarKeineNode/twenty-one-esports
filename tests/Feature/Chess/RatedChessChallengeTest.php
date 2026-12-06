@@ -16,6 +16,7 @@ use App\Models\ChessInvite;
 use App\Models\Clan;
 use App\Models\SeasonAttestation;
 use App\Models\User;
+use App\Support\Badges\BadgeCopy;
 use App\Support\Chess\ChessGameService;
 use App\Support\Chess\ChessInvites;
 use App\Support\Chess\ChessModes;
@@ -151,6 +152,20 @@ test('a mutual Trusted pair: a rated daily challenge from the page, once accepte
         ->and($game->gate_at_accept['players'])->toHaveKeys([$me->pubkey, $friend->pubkey])
         ->and($game->clans_at_accept)->toHaveKeys([$me->pubkey, $friend->pubkey]);
 });
+
+test('your correspondence games say whether a chess challenge is rated (the season) or casual, sent and received', function (bool $rated) {
+    app()->instance(TrustFacts::class, ratedChallengeFacts());
+    [$me, $friend, $rival] = [ratedChallengePlayer(), ratedChallengePlayer(), ratedChallengePlayer()];
+    app(DailyChallenges::class)->challenge($me, $friend, 'random', '', $rated);
+    app(DailyChallenges::class)->challenge($rival, $me, 'white', '', $rated);
+    $type = $rated ? BadgeCopy::season($this->season->slug) : 'Casual';
+
+    $html = $this->actingAs($me)->get(route('me.correspondence'))->assertOk()->getContent();
+
+    expect($html)->toMatch('/data-test="challenge-sent".*?Daily chess · '.preg_quote($type, '/').' · open until /s')
+        ->and($html)->toMatch('/data-test="challenge-received".*?Daily chess · '.preg_quote($type, '/').' · you play Black/s')
+        ->and($html)->not->toContain('Daily chess · '.($rated ? 'Casual' : BadgeCopy::season($this->season->slug)).' ·');
+})->with(['rated' => true, 'casual' => false]);
 
 test('a pair that does not list each other: the rated choice shows the reason and casual instead, the rated send is refused, the casual one goes out', function () {
     app()->instance(TrustFacts::class, ratedChallengeFacts(connected: false));

@@ -5,8 +5,10 @@ use App\Enums\ChessGameStatus;
 use App\Models\ChessChallenge;
 use App\Models\ChessGame;
 use App\Models\User;
+use App\Support\Badges\BadgeCopy;
 use App\Support\Chess\ChessRuleViolation;
 use App\Support\Chess\DailyChallenges;
+use App\Support\Series\Ladders;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
@@ -38,6 +40,18 @@ new #[Title('Your correspondence games')] #[Layout('layouts::app', ['section' =>
     public function declineChallenge(int $id): void
     {
         $this->attempt(fn (User $user) => app(DailyChallenges::class)->close(ChessChallenge::query()->findOrFail($id), $user));
+    }
+
+    /** What a challenge counts for: the live season's name for a rated one ("Season 1"), "Casual" otherwise. */
+    public function challengeType(ChessChallenge $challenge): string
+    {
+        if (! $challenge->rated) {
+            return __('Casual');
+        }
+
+        $season = Ladders::season();
+
+        return $season === null ? __('Rated') : BadgeCopy::season($season);
     }
 
     /**
@@ -266,7 +280,7 @@ new #[Title('Your correspondence games')] #[Layout('layouts::app', ['section' =>
                 <x-player-link :user="$challenge->challenger" class="shrink-0"><x-avatar :user="$challenge->challenger" :size="40" class="rounded-[4px]" /></x-player-link>
                 <span class="flex min-w-0 flex-col gap-1">
                     <b id="ch-{{ $challenge->id }}" class="text-base">{{ __(':name challenges you', ['name' => $challenge->challenger->displayName()]) }}</b>
-                    <span class="text-xs text-ink-2">{{ __('Daily chess · Casual · you play :color', ['color' => match ($challenge->color) { 'white' => __('Black'), 'black' => __('White'), default => __('a random colour') }]) }}</span>
+                    <span class="text-xs text-ink-2">{{ __('Daily chess · :type · you play :color', ['type' => $this->challengeType($challenge), 'color' => match ($challenge->color) { 'white' => __('Black'), 'black' => __('White'), default => __('a random colour') }]) }}</span>
                     @if ($challenge->message)<span class="text-[13px] text-ink">“{{ $challenge->message }}”</span>@endif
                     <span class="text-xs text-ink-3">{{ __('1 move per day, max 24 h per move. Open for :hours more hours.', ['hours' => max(1, (int) ceil(now()->diffInMinutes($challenge->expires_at) / 60))]) }}</span>
                 </span>
@@ -283,7 +297,7 @@ new #[Title('Your correspondence games')] #[Layout('layouts::app', ['section' =>
                 <span aria-hidden="true" class="block size-5 shrink-0 animate-spin rounded-full border-2 border-line border-t-btc motion-reduce:animate-none"></span>
                 <span class="flex min-w-0 flex-col gap-0.5">
                     <b class="text-[15px]">{{ __('Waiting for :name', ['name' => $challenge->challenged->displayName()]) }}</b>
-                    <span class="text-xs text-ink-2">{{ __('Daily chess · Casual · open until :at', ['at' => $challenge->expires_at->timezone($user->timezone ?? config('app.timezone'))->isoFormat('ddd HH:mm')]) }}</span>
+                    <span class="text-xs text-ink-2">{{ __('Daily chess · :type · open until :at', ['type' => $this->challengeType($challenge), 'at' => $challenge->expires_at->timezone($user->timezone ?? config('app.timezone'))->isoFormat('ddd HH:mm')]) }}</span>
                 </span>
             </span>
             <button type="button" wire:click="withdrawChallenge({{ $challenge->id }})" class="rv-b2 border-[#5A2A2E]! text-loss!">{{ __('Withdraw') }}</button>
