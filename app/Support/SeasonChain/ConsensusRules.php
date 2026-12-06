@@ -390,15 +390,10 @@ final class ConsensusRules
      */
     private function sameSubtree(Candidate $candidate, ConsensusParameters $parameters, ChainState $chain): ?array
     {
-        $pairs = $candidate->isTable()
-            ? array_map(fn (string $loser): array => [$candidate->winners[0] ?? '', $loser], $candidate->losers)
-            : [$candidate->gatekeepers];
-
-        foreach ($pairs as [$first, $second]) {
+        foreach (ChainState::circlePairs($candidate) as [$first, $second]) {
             $anchor = self::sharedAnchor($candidate, $first, $second, $parameters->subtree);
-            $pairing = $candidate->isTable() ? Candidate::pairingKeyOf($candidate->game, $first, $second) : $candidate->pairingKey();
 
-            if ($anchor !== null && $chain->pairingBlocksOf($pairing) >= $parameters->subtreePairLimit) {
+            if ($anchor !== null && $chain->pairBlocksAllGames($first, $second) >= $parameters->subtreePairLimit) {
                 return ['same-subtree', $anchor];
             }
         }

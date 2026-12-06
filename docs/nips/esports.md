@@ -239,8 +239,9 @@ public relay, and without signed examples (see [Open points](#open-points)).
   row. This league: Blockli and nine men's morris 10, chess and every other game 20. How moves are counted does not
   change.
 - **Rule 7 once a season**: `["subtree", "<percent>", "<pair limit>"]`. Two players of the same anchor subtree mine
-  while their pairing has fewer blocks in the season than the pair limit, counted per pairing as rule 8 counts (per
-  game, whoever of the two won); from then on they are refused `same-subtree`. This league: threshold 90, pair limit 1.
+  while the two of them have fewer blocks against each other in the season than the pair limit, counted over every
+  game (unlike rule 8, which counts per game) and whoever of the two won; from then on they are refused
+  `same-subtree` in every game. This league: threshold 90, pair limit 1.
   Without the third value the limit is 0 in a genesis (never, as before) and unchanged in a change.
 - **Parameter Change (`2158`)** carries both forms. A change of the pair limit alone repeats the threshold in force,
   so the row is never without its first value; a `moves` row with a game is valid for chess and the board games only.
@@ -3086,7 +3087,7 @@ Its `created_at` is the time of Block 0 (`T0`), and its id is the hash that bloc
 | `consensus` | `season-chain-v2` | the rule set of this NIP by which blocks are valid (rev. 9.27) |
 | `a` | the season's announcement `31923` | |
 | `pairlimit` | `<per UTC day>`, `<per season>` | blocks per pairing (rules 4 and 8); absent means `1`, `3` |
-| `subtree` | `<percent>`, `<pair limit>` | rule 7: two players are in the same anchor subtree if both shares of the same anchor are at least this; absent means `51`; `101` switches rule 7 off. Rev. 9.30, optional: the blocks such a pair may mine per pairing and season, a non-negative integer; absent means `0`, they never mine |
+| `subtree` | `<percent>`, `<pair limit>` | rule 7: two players are in the same anchor subtree if both shares of the same anchor are at least this; absent means `51`; `101` switches rule 7 off. Rev. 9.30, optional: the blocks such a pair may mine against each other in a season over every game, a non-negative integer; absent means `0`, they never mine |
 | `moves` | `<full moves>` | rule 2: the minimum length of a game in full moves, for chess and the board games; absent means `20` |
 | `moves` | `<game>`, `<full moves>` | rev. 9.30, optional, one row per game: that game's minimum in place of the row above; only chess and the board games. This league: `blockli` and `nine-mens-morris` `10` |
 | `solo` | `<entrants>`, `<window wins>`, `<review seconds>` | rev. 9.18, optional: the [solo rules](#solo-blocks-rev-918-draft) of a score window: trusted entrants with a verified value a window needs (the winner included), blocks from score windows per player, share key and season, and the time after a window's end before it can be attested; absent means `5`, `3`, `172800`. The league signs it when a score game has a `weight` |
@@ -3269,10 +3270,10 @@ the first rule it fails, in this order.
    their `gate` rows) that name the same `anchor` with a share of at least `subtree` percent (default
    51; `101` switches the rule off). The other roster players of a series are not compared. Revision 5
    worded this rule for every winning and losing player; revision 6 corrects the wording to what the
-   revision-5 examples and the sample ledger compute. Rev. 9.30: such a pair still mines while its pairing (as in
-   rule 8: per game, whoever won) has fewer earlier blocks in the season than the third value of `subtree` (default
-   0: never). This league allows 1: a pair of one subtree mines its first block of a season in a game, and every later
-   win of the two in that game is refused `same-subtree`.
+   revision-5 examples and the sample ledger compute. Rev. 9.30: such a pair still mines while the two players have
+   fewer earlier blocks against each other in the season, over every game and whoever won (unlike rule 8, which counts
+   per game), than the third value of `subtree` (default 0: never). This league allows 1: a pair of one subtree mines
+   its first block of a season in any game, and every later win of the two, in any game, is refused `same-subtree`.
 8. **Blocks per pairing and season.** Fewer earlier blocks of the same pairing in the season than the
    second value of `pairlimit` (default 3).
 9. **The share key is open** (rev. 9.27; reason `key-closed`). The game's share key (its `group`, otherwise the

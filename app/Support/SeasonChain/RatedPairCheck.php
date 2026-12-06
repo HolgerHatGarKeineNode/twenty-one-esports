@@ -109,7 +109,7 @@ final class RatedPairCheck
 
             $pairing = $candidate->pairingKey();
             $anchor = ConsensusRules::sharedAnchor($candidate, $viewer->pubkey, $opponent->pubkey, $parameters->subtree);
-            $circleBlocks = $state->pairingBlocksOf($pairing);
+            $circleBlocks = $state->pairBlocksAllGames($viewer->pubkey, $opponent->pubkey);
             $circleLeft = $anchor === null ? null : max(0, $parameters->subtreePairLimit - $circleBlocks);
 
             $ruleFacts = [

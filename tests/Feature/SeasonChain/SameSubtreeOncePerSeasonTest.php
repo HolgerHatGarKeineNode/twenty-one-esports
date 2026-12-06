@@ -80,3 +80,16 @@ test('SameSubtree: a pair below the threshold is no circle pair and mines up to 
 
     expect($verdicts)->toBe([null, null, null, 'pairing-season-limit']);
 });
+
+test('SameSubtree: the once-a-season block of a circle pair counts over every game, so a win of the same pair in another game is refused (user decision 2026-12-06)', function () {
+    app(SeasonChains::class)->changeParameters($this->admin, ['subtree_pairlimit' => 1], 'A circle pair mines once a season.', CarbonImmutable::now());
+    $chain = subtreeChain();
+
+    $chess = $chain->attest(subtreeWin('ana', 'ben', 1));
+    $second = $chain->attest(new Candidate('#b', '#b', 'rocket-league', 'rocket-league/1v1', CarbonImmutable::now()->addHours(30), Resolution::Admin, null,
+        ['ana'], ['ben'], null, ['ana', 'ben'], ['ana', 'ben'], true,
+        ['ana' => 100, 'ben' => 100], [], ['ana' => ['root', 100], 'ben' => ['root', 100]]));
+
+    expect([$chess->mines(), $chess->reason])->toBe([true, null])
+        ->and([$second->mines(), $second->reason, $second->subject])->toBe([false, 'same-subtree', 'root']);
+});

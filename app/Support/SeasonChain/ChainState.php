@@ -26,6 +26,9 @@ final class ChainState
     /** @var array<string, int> pairing => blocks */
     private array $pairingSeason = [];
 
+    /** @var array<string, int> sorted player pair => blocks in the season over every game (rule 7) */
+    private array $pairAllGames = [];
+
     /** @var array<string, int> player|share key|day => blocks */
     private array $playerDay = [];
 
@@ -70,7 +73,38 @@ final class ChainState
         return $this->pairingDay[$pairing.'|'.$utcDay] ?? 0;
     }
 
-    /** Rules 7 and 8: the blocks of one pairing key (Candidate::pairingKeyOf()) in the season. */
+    /**
+     * Rule 7: the blocks two players mined against each other in the season,
+     * over every game (the user's decision of 2026-12-06: a pair in one trust
+     * circle mines once a season, whatever the game).
+     */
+    public function pairBlocksAllGames(string $first, string $second): int
+    {
+        return $this->pairAllGames[self::pairKey($first, $second)] ?? 0;
+    }
+
+    /**
+     * The player pairs rule 7 compares: the two gatekeepers, or for a table
+     * the winner against each loser.
+     *
+     * @return list<array{0: string, 1: string}>
+     */
+    public static function circlePairs(Candidate $candidate): array
+    {
+        return $candidate->isTable()
+            ? array_map(fn (string $loser): array => [$candidate->winners[0] ?? '', $loser], $candidate->losers)
+            : [[$candidate->gatekeepers[0], $candidate->gatekeepers[1]]];
+    }
+
+    private static function pairKey(string $first, string $second): string
+    {
+        $pair = [$first, $second];
+        sort($pair);
+
+        return implode('|', $pair);
+    }
+
+    /** Rule 8: the blocks of one pairing key (Candidate::pairingKeyOf()) in the season. */
     public function pairingBlocksOf(string $pairing): int
     {
         return $this->pairingSeason[$pairing] ?? 0;
@@ -98,6 +132,11 @@ final class ChainState
         foreach ($candidate->pairingKeys() as $pairing) {
             $this->pairingDay[$pairing.'|'.$day] = ($this->pairingDay[$pairing.'|'.$day] ?? 0) + 1;
             $this->pairingSeason[$pairing] = ($this->pairingSeason[$pairing] ?? 0) + 1;
+        }
+
+        foreach (self::circlePairs($candidate) as [$first, $second]) {
+            $pair = self::pairKey($first, $second);
+            $this->pairAllGames[$pair] = ($this->pairAllGames[$pair] ?? 0) + 1;
         }
 
         foreach ($candidate->winners as $player) {
