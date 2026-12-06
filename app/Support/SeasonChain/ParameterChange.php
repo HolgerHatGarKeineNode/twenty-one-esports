@@ -16,6 +16,8 @@ final class ParameterChange
      * @param  array<string, int>  $weights  `<game>/<mode>` => thousandths; 0 stops a game from mining
      * @param  array<string, int>  $daily  game => blocks per winning player and UTC day
      * @param  array{0: int, 1: int}|null  $pairLimit  [per UTC day, per season]
+     * @param  array<string, int>  $gameMoves  game => rule 2 minimum for that game (NIP rev. 9.30)
+     * @param  ?int  $subtreePairLimit  rule 7: blocks per pairing and season of a same-subtree pair (NIP rev. 9.30)
      */
     public function __construct(
         public readonly CarbonImmutable $createdAt,
@@ -27,6 +29,8 @@ final class ParameterChange
         public readonly ?array $pairLimit = null,
         public readonly ?int $subtree = null,
         public readonly ?int $moves = null,
+        public readonly array $gameMoves = [],
+        public readonly ?int $subtreePairLimit = null,
     ) {
         if ($effectiveAt->lt($createdAt)) {
             throw new ChainViolation('A parameter change is never retroactive: effective lies before its creation.');

@@ -54,17 +54,36 @@ final class ConsensusRules
      */
     public function check(Candidate $candidate, SeasonParameters $season, ConsensusParameters $parameters, ChainState $chain): Verdict
     {
+        [$era, $perPlayer, $reward] = $this->reward($candidate, $season, $parameters, $chain);
+
+        foreach ($this->failures($candidate, $season, $parameters, $chain, true) as $rule => $failure) {
+            return new Verdict(ConsensusRule::from($rule), $failure[0], $era, $perPlayer, $reward, $failure[1]);
+        }
+
+        return Verdict::block($era, $perPlayer, $reward);
+    }
+
+    /**
+     * Every rule the candidate fails, in the order of ConsensusRule::cases()
+     * (rule number => [reason, subject]); empty when it mines. check()
+     * reports the first of them; the pair check before a match
+     * (RatedPairCheck) reads them all, so both answer from the same code.
+     * A candidate outside the season fails rule 0 alone.
+     *
+     * @param  ConsensusParameters  $parameters  the parameters in force at the candidate's attestation
+     * @return array<int, array{0: string, 1: ?string}>
+     */
+    public function failures(Candidate $candidate, SeasonParameters $season, ConsensusParameters $parameters, ChainState $chain, bool $firstOnly = false): array
+    {
         if (! $season->contains($candidate->attestedAt)) {
-            return new Verdict(ConsensusRule::Season, 'outside-season', 0, 0, 0);
+            return [ConsensusRule::Season->value => ['outside-season', null]];
         }
 
         $shareKey = $parameters->shareKey($candidate->game);
         $minedBefore = $chain->minedOf($shareKey);
         $open = $season->eraOf($shareKey, $minedBefore);
-        // A closed key pays nothing; its verdict names the last era.
-        $era = $open ?? $season->eras();
-        $perPlayer = $open === null ? 0 : $season->rewardPerPlayer($parameters->weightFor($candidate->weightKey), $era);
-        $reward = $perPlayer * count($candidate->winners);
+        [, , $reward] = $this->reward($candidate, $season, $parameters, $chain);
+        $failures = [];
 
         foreach (ConsensusRule::cases() as $rule) {
             $failure = $candidate->isSolo() ? $this->soloRule($rule, $candidate, $season, $parameters, $chain) : null;
@@ -77,17 +96,41 @@ final class ConsensusRules
                 ConsensusRule::SameClan => $candidate->isSolo() ? null : $this->sameClan($candidate),
                 ConsensusRule::PairingPerDay => ! $candidate->isSolo() && $chain->pairingBlocksOn($candidate) >= $parameters->pairLimitPerDay ? ['pairing-daily-limit', null] : null,
                 ConsensusRule::DailyLimit => $this->dailyLimit($candidate, $parameters, $chain),
-                ConsensusRule::SameSubtree => $candidate->isSolo() ? null : $this->sameSubtree($candidate, $parameters->subtree),
+                ConsensusRule::SameSubtree => $candidate->isSolo() ? null : $this->sameSubtree($candidate, $parameters, $chain),
                 ConsensusRule::PairingPerSeason => ! $candidate->isSolo() && $chain->pairingBlocks($candidate) >= $parameters->pairLimitPerSeason ? ['pairing-season-limit', null] : null,
                 ConsensusRule::KeyClosed => $open === null || $minedBefore + $reward > $season->pot($shareKey) ? ['key-closed', $shareKey] : null,
             };
 
             if ($failure !== null) {
-                return new Verdict($rule, $failure[0], $era, $perPlayer, $reward, $failure[1]);
+                $failures[$rule->value] = $failure;
+
+                if ($firstOnly) {
+                    break;
+                }
             }
         }
 
-        return Verdict::block($era, $perPlayer, $reward);
+        return $failures;
+    }
+
+    /**
+     * The era, the reward per player and the block's reward: the era of the
+     * share key, read from what it mined before. A closed key pays nothing;
+     * its verdict names the last era.
+     *
+     * @return array{0: int, 1: int, 2: int}
+     */
+    private function reward(Candidate $candidate, SeasonParameters $season, ConsensusParameters $parameters, ChainState $chain): array
+    {
+        if (! $season->contains($candidate->attestedAt)) {
+            return [0, 0, 0];
+        }
+
+        $open = $season->eraOf($parameters->shareKey($candidate->game), $chain->minedOf($parameters->shareKey($candidate->game)));
+        $era = $open ?? $season->eras();
+        $perPlayer = $open === null ? 0 : $season->rewardPerPlayer($parameters->weightFor($candidate->weightKey), $era);
+
+        return [$era, $perPlayer, $perPlayer * count($candidate->winners)];
     }
 
     /**
@@ -270,7 +313,8 @@ final class ConsensusRules
      * 2. A forfeit never mines; a chess game needs at least `moves` full
      * moves (which also excludes a resignation before move 10), and so does
      * a board game played on the league server (NIP rev. 9.13): every
-     * candidate that counts its moves. A table (NIP rev. 9.26) is a forfeit
+     * candidate that counts its moves. The minimum is per game (NIP
+     * rev. 9.30, ConsensusParameters::movesFor()). A table (NIP rev. 9.26) is a forfeit
      * when any seat forfeited, and needs a conquest of its winner.
      *
      * @return array{0: string, 1: ?string}|null
@@ -286,7 +330,7 @@ final class ConsensusRules
             return ['no-conquest', null];
         }
 
-        if (($candidate->game === self::Chess || $candidate->moves !== null) && ($candidate->moves ?? 0) < $parameters->moves) {
+        if (($candidate->game === self::Chess || $candidate->moves !== null) && ($candidate->moves ?? 0) < $parameters->movesFor($candidate->game)) {
             return ['too-few-moves', (string) ($candidate->moves ?? 0)];
         }
 
@@ -332,30 +376,45 @@ final class ConsensusRules
     }
 
     /**
-     * 7. Not the same anchor subtree. Compared are the two gatekeepers (the
-     * players of a solo game or board, the gatekeepers of a series), as in
-     * rule 1 and the sample ledger; NIP rev. 6 words the rule the same way
-     * (rev. 5 said every winning and losing player). A player without an
-     * anchor share has no subtree. A table compares the winner with every
-     * loser.
+     * 7. Not the same anchor subtree, or a pairing of the same subtree with
+     * fewer than `subtreePairLimit` blocks in the season (NIP rev. 9.30:
+     * once a season; 0, as every genesis before it, never). Compared are
+     * the two gatekeepers (the players of a solo game or board, the
+     * gatekeepers of a series), as in rule 1 and the sample ledger; NIP
+     * rev. 6 words the rule the same way (rev. 5 said every winning and
+     * losing player). A player without an anchor share has no subtree. A
+     * table compares the winner with every loser, each in its own pairing.
+     * The blocks are counted as rule 8 counts them (ChainState).
      *
      * @return array{0: string, 1: ?string}|null
      */
-    private function sameSubtree(Candidate $candidate, int $subtree): ?array
+    private function sameSubtree(Candidate $candidate, ConsensusParameters $parameters, ChainState $chain): ?array
     {
         $pairs = $candidate->isTable()
             ? array_map(fn (string $loser): array => [$candidate->winners[0] ?? '', $loser], $candidate->losers)
             : [$candidate->gatekeepers];
 
         foreach ($pairs as [$first, $second]) {
-            $a = $candidate->anchors[$first] ?? null;
-            $b = $candidate->anchors[$second] ?? null;
+            $anchor = self::sharedAnchor($candidate, $first, $second, $parameters->subtree);
+            $pairing = $candidate->isTable() ? Candidate::pairingKeyOf($candidate->game, $first, $second) : $candidate->pairingKey();
 
-            if ($a !== null && $b !== null && $a[0] === $b[0] && $a[1] >= $subtree && $b[1] >= $subtree) {
-                return ['same-subtree', $a[0]];
+            if ($anchor !== null && $chain->pairingBlocksOf($pairing) >= $parameters->subtreePairLimit) {
+                return ['same-subtree', $anchor];
             }
         }
 
         return null;
+    }
+
+    /**
+     * The anchor whose subtree both players are in (each share at least
+     * `subtree`), or null.
+     */
+    public static function sharedAnchor(Candidate $candidate, string $first, string $second, int $subtree): ?string
+    {
+        $a = $candidate->anchors[$first] ?? null;
+        $b = $candidate->anchors[$second] ?? null;
+
+        return $a !== null && $b !== null && $a[0] === $b[0] && $a[1] >= $subtree && $b[1] >= $subtree ? $a[0] : null;
     }
 }

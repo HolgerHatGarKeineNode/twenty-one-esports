@@ -118,6 +118,12 @@ final class BlockChain
         ], $this->blocks);
     }
 
+    /** The counters after the latest attestation, for a check before a match (RatedPairCheck); read only. */
+    public function state(): ChainState
+    {
+        return $this->state;
+    }
+
     public function mined(): int
     {
         return $this->state->mined();

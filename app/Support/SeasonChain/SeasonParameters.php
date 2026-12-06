@@ -48,7 +48,7 @@ final class SeasonParameters
      * The parameters of a chain draft (ChainDraft) for a Block 0 at
      * $genesisAt, ending after the draft's length or at $endsAt.
      *
-     * @param  array{supply: int, subsidy: int, weights: array<string, int>, groups: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, weeks: int, eras: int, claim_days: int}  $chain
+     * @param  array{supply: int, subsidy: int, weights: array<string, int>, groups: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, game_moves?: array<string, int>, subtree_pairlimit?: int, weeks: int, eras: int, claim_days: int}  $chain
      */
     public static function fromDraft(array $chain, string $season, CarbonImmutable $genesisAt, ?CarbonImmutable $endsAt = null): self
     {
@@ -68,6 +68,8 @@ final class SeasonParameters
                 $chain['subtree'],
                 $chain['moves'],
                 $chain['groups'],
+                gameMoves: $chain['game_moves'] ?? [],
+                subtreePairLimit: $chain['subtree_pairlimit'] ?? 0,
             ),
             $chain['claim_days'] * 86400,
         );

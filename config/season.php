@@ -131,7 +131,11 @@ return [
     | `pairlimit` is [per UTC day, per season]; `subtree` 101 switches rule 7
     | off; `moves` counts for chess and the board games: full moves, and for
     | Blockspace every transaction a side set (BoardGame::minedMoves()). The
-    | length is in weeks. `eras`: every share key halves its reward `eras`
+    | length is in weeks. `game_moves` overrides `moves` per game, and
+    | `subtree_pairlimit` is how many blocks a pair in the same trust circle
+    | (`subtree`) mines per season: Blockli and nine men's morris count from
+    | move 10, a same-circle pair mines once a season (user decision
+    | 2026-12-06, NIP rev. 9.30). `eras`: every share key halves its reward `eras`
     | times by the amount it mined (`season-chain-v2`), never by the
     | calendar: its pot is its share of the supply, era n ends once the key
     | mined its pot minus pot / 2^n, and after the last era the key is closed.
@@ -300,6 +304,12 @@ return [
         'pairlimit' => [1, 3],
         'subtree' => 90,
         'moves' => 20,
+        // Blockli and nine men's morris count from move 10, and a pair in one trust circle mines once a season (user, 2026-12-06).
+        'game_moves' => [
+            'blockli' => 10,
+            'nine-mens-morris' => 10,
+        ],
+        'subtree_pairlimit' => 1,
         'weeks' => 24,
         'eras' => 6,
         'claim_days' => 90,

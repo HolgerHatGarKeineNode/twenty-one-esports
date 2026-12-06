@@ -20,7 +20,7 @@ use Illuminate\Support\Carbon;
  * @property int|null $changed_by_id
  * @property string $changed_by_pubkey
  * @property string $reason
- * @property array{weights?: array<string, int>, shares?: array<string, int>, daily?: array<string, int>, pairlimit?: array{0: int, 1: int}|null, subtree?: int|null, moves?: int|null} $parameters the changed parameters only
+ * @property array{weights?: array<string, int>, shares?: array<string, int>, daily?: array<string, int>, pairlimit?: array{0: int, 1: int}|null, subtree?: int|null, moves?: int|null, game_moves?: array<string, int>, subtree_pairlimit?: int|null} $parameters the changed parameters only (`game_moves` and `subtree_pairlimit` from NIP rev. 9.30 on)
  * @property string $tip_event_id
  * @property int|null $nostr_event_id
  * @property Carbon|null $created_at
@@ -79,6 +79,8 @@ class SeasonParameterChange extends Model
             $c['pairlimit'] ?? null,
             $c['subtree'] ?? null,
             $c['moves'] ?? null,
+            $c['game_moves'] ?? [],
+            $c['subtree_pairlimit'] ?? null,
         );
     }
 }

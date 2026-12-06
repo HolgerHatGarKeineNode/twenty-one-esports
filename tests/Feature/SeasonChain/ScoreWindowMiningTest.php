@@ -354,7 +354,8 @@ describe('chain draft', function () {
             ->and($versusNames)->not->toContain('solo')
             ->and($score['parameters']['solo'])->toBe([5, 3, 172_800])
             ->and($tags[array_search('solo', $names, true)])->toBe(['solo', '5', '3', '172800'])
-            ->and(array_search('solo', $names, true))->toBe(array_search('moves', $names, true) + 1);
+            // After the last `moves` row: the default, then one per game (NIP rev. 9.30).
+            ->and(array_search('solo', $names, true))->toBe(max(array_keys($names, 'moves', true)) + 1);
     });
 
     test('a season whose genesis carries solo values reads them; one without reads the NIP defaults', function () {

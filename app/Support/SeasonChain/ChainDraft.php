@@ -30,7 +30,7 @@ use Carbon\CarbonImmutable;
  * later season takes them from the board's plan (SeasonPlans, P38), which
  * announces them.
  *
- * @phpstan-type Chain array{block0_at: int|null, weeks: int, supply: int, subsidy: int, eras: int, claim_days: int, trust_minimum: int, message: string|null, weights: array<string, int>, groups: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int}
+ * @phpstan-type Chain array{block0_at: int|null, weeks: int, supply: int, subsidy: int, eras: int, claim_days: int, trust_minimum: int, message: string|null, weights: array<string, int>, groups: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, game_moves: array<string, int>, subtree_pairlimit: int}
  */
 final class ChainDraft
 {
@@ -54,6 +54,7 @@ final class ChainDraft
         'pairlimit.season' => [1, 1000],
         'subtree' => [1, 101],
         'moves' => [1, 200],
+        'subtree_pairlimit' => [0, 1000],
     ];
 
     /**
@@ -68,7 +69,7 @@ final class ChainDraft
      */
     public static function defaults(): array
     {
-        /** @var array{supply: int, subsidy: int, weights: array<string, int>, groups: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, weeks: int, eras: int, claim_days: int} $chain */
+        /** @var array{supply: int, subsidy: int, weights: array<string, int>, groups: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, game_moves?: array<string, int>, subtree_pairlimit?: int, weeks: int, eras: int, claim_days: int} $chain */
         $chain = config('season.chain');
         $registry = app(GameRegistry::class);
         $off = fn (string $game): bool => (in_array($game, BoardGame::RESERVED_SLUGS, true) && ! $registry->isBoard($game))
@@ -97,6 +98,9 @@ final class ChainDraft
             'pairlimit' => [(int) $chain['pairlimit'][0], (int) $chain['pairlimit'][1]],
             'subtree' => (int) $chain['subtree'],
             'moves' => (int) $chain['moves'],
+            // NIP rev. 9.30: not on the draft form; config's, as the share groups.
+            'game_moves' => array_map(intval(...), $chain['game_moves'] ?? []),
+            'subtree_pairlimit' => (int) ($chain['subtree_pairlimit'] ?? 0),
         ];
     }
 
@@ -549,6 +553,8 @@ final class ChainDraft
             'pairlimit' => [$number($input['pair_day'], 'pairlimit.day', __('Blocks per pairing a day')), $number($input['pair_season'], 'pairlimit.season', __('Blocks per pairing a season'))],
             'subtree' => $number($input['subtree'], 'subtree', __('Same trust circle from % (101 = off)')),
             'moves' => $number($input['moves'], 'moves', __('Minimum moves (chess, board games)')),
+            'game_moves' => $defaults['game_moves'],
+            'subtree_pairlimit' => $defaults['subtree_pairlimit'],
         ];
 
         $refusal = self::eraRefusal($chain['supply'], $chain['subsidy'], $chain['eras'], $weights, $shares, $chain['groups']);

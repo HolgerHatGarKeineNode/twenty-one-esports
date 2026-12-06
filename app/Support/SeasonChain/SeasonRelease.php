@@ -85,7 +85,7 @@ final class SeasonRelease
      * Pre-Season or, once a season exists, for the planned next season (its
      * slug).
      *
-     * @return array{slug: string, supply: int, subsidy: int, eras: int, weeks: int, claim_seconds: int, minimum_trust: int, message: string|null, parameters: array{weights: array<string, int>, groups: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, solo?: array{0: int, 1: int, 2: int}}}
+     * @return array{slug: string, supply: int, subsidy: int, eras: int, weeks: int, claim_seconds: int, minimum_trust: int, message: string|null, parameters: array{weights: array<string, int>, groups: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, game_moves: array<string, int>, subtree_pairlimit: int, solo?: array{0: int, 1: int, 2: int}}}
      */
     public static function draft(): array
     {
@@ -108,6 +108,8 @@ final class SeasonRelease
                 'pairlimit' => $chain['pairlimit'],
                 'subtree' => $chain['subtree'],
                 'moves' => $chain['moves'],
+                'game_moves' => $chain['game_moves'],
+                'subtree_pairlimit' => $chain['subtree_pairlimit'],
                 // NIP rev. 9.18: the solo rules are signed only when a score game mines in this season (a weight).
                 ...(array_any(array_keys($chain['weights']), fn (string $key): bool => app(GameRegistry::class)->isScore(explode('/', $key, 2)[0]))
                     ? ['solo' => [ConsensusParameters::SOLO_ENTRANTS, ConsensusParameters::SOLO_WINS, ConsensusParameters::SOLO_REVIEW]] : []),
@@ -456,9 +458,12 @@ final class SeasonRelease
      * row before the shares; a draft without one signs exactly the tags of
      * NIP rev. 5 but for `eras`, which took the place of `halving`
      * (`season-chain-v2`). `solo` (NIP rev. 9.18) follows `moves` only when
-     * a score game mines.
+     * a score game mines. NIP rev. 9.30: `subtree` carries the blocks a
+     * same-subtree pairing mines per season as its third value, and a
+     * `moves` row per game follows the default `moves`; a draft without
+     * them signs the tags as before.
      *
-     * @param  array{slug: string, supply: int, subsidy: int, eras: int, claim_seconds: int, parameters: array{weights: array<string, int>, groups?: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, solo?: array{0: int, 1: int, 2: int}}}  $draft
+     * @param  array{slug: string, supply: int, subsidy: int, eras: int, claim_seconds: int, parameters: array{weights: array<string, int>, groups?: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, game_moves?: array<string, int>, subtree_pairlimit?: int, solo?: array{0: int, 1: int, 2: int}}}  $draft
      * @return list<list<string>>
      */
     public static function parameterTags(array $draft, int $endsAt): array
@@ -485,8 +490,9 @@ final class SeasonRelease
         return [
             ...$tags,
             ['pairlimit', (string) $p['pairlimit'][0], (string) $p['pairlimit'][1]],
-            ['subtree', (string) $p['subtree']],
+            ['subtree', (string) $p['subtree'], ...(empty($p['subtree_pairlimit']) ? [] : [(string) $p['subtree_pairlimit']])],
             ['moves', (string) $p['moves']],
+            ...array_map(fn (string $game, int $moves): array => ['moves', $game, (string) $moves], array_keys($p['game_moves'] ?? []), array_values($p['game_moves'] ?? [])),
             ...(isset($p['solo']) ? [['solo', ...array_map(strval(...), $p['solo'])]] : []),
             ['eras', (string) $draft['eras']],
             ['ends', (string) $endsAt],

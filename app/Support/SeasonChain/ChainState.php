@@ -3,7 +3,7 @@
 namespace App\Support\SeasonChain;
 
 /**
- * The counters of the chain that rules 0, 4, 5, 8 and 9 read: everything
+ * The counters of the chain that rules 0, 4, 5, 7, 8 and 9 read: everything
  * mined so far, per share key (the game, or its share group: what decides
  * the key's era, `season-chain-v2`) and per share key and era, per
  * pairing (day and season) and per winning player, share key and UTC day,
@@ -62,6 +62,18 @@ final class ChainState
     public function pairingBlocks(Candidate $candidate): int
     {
         return max([0, ...array_map(fn (string $pairing): int => $this->pairingSeason[$pairing] ?? 0, $candidate->pairingKeys())]);
+    }
+
+    /** Rules 4 and 7 before a match: the blocks of one pairing key (Candidate::pairingKeyOf()) on a UTC day. */
+    public function pairingBlocksOfOn(string $pairing, string $utcDay): int
+    {
+        return $this->pairingDay[$pairing.'|'.$utcDay] ?? 0;
+    }
+
+    /** Rules 7 and 8: the blocks of one pairing key (Candidate::pairingKeyOf()) in the season. */
+    public function pairingBlocksOf(string $pairing): int
+    {
+        return $this->pairingSeason[$pairing] ?? 0;
     }
 
     public function playerBlocksOn(string $player, string $shareKey, string $utcDay): int

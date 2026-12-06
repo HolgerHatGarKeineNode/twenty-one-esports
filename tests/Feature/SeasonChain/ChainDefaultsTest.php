@@ -79,6 +79,9 @@ test('with the board games and Hyperbitcoinization switched on the defaults are 
             'pairlimit' => [1, 3],
             'subtree' => 90,
             'moves' => 20,
+            // NIP rev. 9.30 (user, 2026-12-06): Blockli and nine men's morris count from move 10, a same-circle pair mines once a season.
+            'game_moves' => ['blockli' => 10, 'nine-mens-morris' => 10],
+            'subtree_pairlimit' => 1,
         ])
         ->and(array_sum($defaults['shares']))->toBe(100)
         ->and(array_filter(ChainDraft::warnings($defaults), fn (string $warning): bool => str_contains($warning, 'The shares add up')))->toBe([])
@@ -96,6 +99,9 @@ test('with the board games and Hyperbitcoinization switched on the defaults are 
 
     // Block 0 signs these weights, shares and daily limits, and nothing of a game that does not mine.
     $tags = SeasonRelease::parameterTags(SeasonRelease::draft(), 1_790_353_500);
+
+    expect(array_values(array_filter($tags, fn (array $tag): bool => in_array($tag[0], ['subtree', 'moves'], true))))
+        ->toBe([['subtree', '90', '1'], ['moves', '20'], ['moves', 'blockli', '10'], ['moves', 'nine-mens-morris', '10']]);
 
     expect(array_values(array_filter($tags, fn (array $tag): bool => in_array($tag[0], ['share', 'daily'], true))))->toBe([
         ['share', 'chess', '50'], ['share', 'board-games', '30'], ['share', 'hyperbitcoinization', '20'],

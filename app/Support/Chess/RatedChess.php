@@ -158,9 +158,28 @@ final class RatedChess
      */
     public static function clans(User $white, User $black): array
     {
+        return self::clansOf([$white, $black]);
+    }
+
+    /**
+     * The same reading for any number of players, in one read (the pair
+     * check before a match lists dozens of opponents, RatedPairCheck): a
+     * player without a clan has no entry.
+     *
+     * @param  iterable<User>  $players
+     * @return array<string, string>
+     */
+    public static function clansOf(iterable $players): array
+    {
+        $ids = [];
+
+        foreach ($players as $player) {
+            $ids[] = $player->id;
+        }
+
         $clans = [];
 
-        foreach (ClanMember::query()->with(['clan', 'user'])->whereIn('user_id', [$white->id, $black->id])->get() as $member) {
+        foreach (ClanMember::query()->with(['clan', 'user'])->whereIn('user_id', $ids)->get() as $member) {
             $clans[$member->user->pubkey] = $member->clan->address();
         }
 

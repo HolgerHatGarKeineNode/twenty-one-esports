@@ -159,12 +159,19 @@ final class Candidate
         $keys = [];
 
         foreach ($this->losers as $loser) {
-            $pair = [$this->winners[0] ?? '', $loser];
-            sort($pair);
-            $keys[] = $this->game.'|'.implode('|', $pair);
+            $keys[] = self::pairingKeyOf($this->game, $this->winners[0] ?? '', $loser);
         }
 
         return array_values(array_unique($keys));
+    }
+
+    /** The pairing key of two players in a game, in either order: what rules 4, 7 and 8 count per. */
+    public static function pairingKeyOf(string $game, string $first, string $second): string
+    {
+        $pair = [$first, $second];
+        sort($pair);
+
+        return $game.'|'.implode('|', $pair);
     }
 
     /**
@@ -178,10 +185,7 @@ final class Candidate
             return $this->game.'|window|'.$this->windowStart()->getTimestamp().'|'.$this->windowEnd()->getTimestamp();
         }
 
-        $entities = $this->pairing;
-        sort($entities);
-
-        return $this->game.'|'.implode('|', $entities);
+        return self::pairingKeyOf($this->game, $this->pairing[0], $this->pairing[1]);
     }
 
     /** The UTC day of the attestation (rules 4 and 5). */

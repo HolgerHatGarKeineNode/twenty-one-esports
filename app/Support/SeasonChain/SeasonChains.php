@@ -61,6 +61,9 @@ use Throwable;
  */
 final class SeasonChains
 {
+    /** The parameters a Parameter Change (`2158`) may name (NIP "Parameter changes", rev. 9.30). */
+    public const CHANGEABLE = ['weights', 'daily', 'pairlimit', 'subtree', 'moves', 'game_moves', 'subtree_pairlimit'];
+
     public const ATTESTATION = 2154;
 
     public const GENESIS = 2156;
@@ -1330,7 +1333,13 @@ final class SeasonChains
      * shares are fixed at Block 0 (`season-chain-v2`): a change that names
      * one is refused.
      *
-     * @param  array{weights?: array<string, int>, daily?: array<string, int>, pairlimit?: array{0: int, 1: int}|null, subtree?: int|null, moves?: int|null}  $changes
+     * A per-game `moves` row (`game_moves`, NIP rev. 9.30) replaces the
+     * default minimum for that game; `subtree_pairlimit` (rev. 9.30) is the
+     * blocks a same-subtree pairing mines per season, signed as the third
+     * value of `subtree` with the threshold in force when the change leaves
+     * the threshold as it is.
+     *
+     * @param  array{weights?: array<string, int>, daily?: array<string, int>, pairlimit?: array{0: int, 1: int}|null, subtree?: int|null, moves?: int|null, game_moves?: array<string, int>, subtree_pairlimit?: int|null}  $changes
      *
      * @throws SeasonReleaseRefused
      */
@@ -1346,7 +1355,7 @@ final class SeasonChains
             throw new SeasonReleaseRefused(__('Say why you change it, up to :max characters. It is shown in the public change log.', ['max' => SeasonRelease::MESSAGE_MAX]));
         }
 
-        if (array_diff(array_keys($changes), ['weights', 'daily', 'pairlimit', 'subtree', 'moves']) !== []) {
+        if (array_diff(array_keys($changes), self::CHANGEABLE) !== []) {
             throw new SeasonReleaseRefused(__('Only weights, daily limits, pairing limits, the trust circle and the minimum moves can change during a season. The shares are fixed at Block 0.'));
         }
 
@@ -1364,8 +1373,14 @@ final class SeasonChains
             $effective = CarbonImmutable::createFromTimestamp(max($effective->getTimestamp(), now()->getTimestamp()));
             $this->validateChanges($season, $changes);
 
+            // The `subtree` tag carries the threshold with the pairing limit (NIP rev. 9.30): the one in force when it stays.
+            if (isset($changes['subtree_pairlimit']) && ! isset($changes['subtree'])) {
+                $changes['subtree'] = $season->chainParameters()->inForceAt($effective)->subtree;
+            }
+
             $change = new ParameterChange(CarbonImmutable::createFromTimestamp(now()->getTimestamp()), $effective, $admin->pubkey, $reason,
-                $changes['weights'] ?? [], $changes['daily'] ?? [], $changes['pairlimit'] ?? null, $changes['subtree'] ?? null, $changes['moves'] ?? null);
+                $changes['weights'] ?? [], $changes['daily'] ?? [], $changes['pairlimit'] ?? null, $changes['subtree'] ?? null, $changes['moves'] ?? null,
+                $changes['game_moves'] ?? [], $changes['subtree_pairlimit'] ?? null);
 
             try {
                 $this->chain($season)->changeParameters($change);
@@ -1394,10 +1409,16 @@ final class SeasonChains
                 $tags[] = ['pairlimit', (string) $changes['pairlimit'][0], (string) $changes['pairlimit'][1]];
             }
 
-            foreach (['subtree', 'moves'] as $name) {
-                if (isset($changes[$name])) {
-                    $tags[] = [$name, (string) $changes[$name]];
-                }
+            if (isset($changes['subtree'])) {
+                $tags[] = ['subtree', (string) $changes['subtree'], ...(isset($changes['subtree_pairlimit']) ? [(string) $changes['subtree_pairlimit']] : [])];
+            }
+
+            if (isset($changes['moves'])) {
+                $tags[] = ['moves', (string) $changes['moves']];
+            }
+
+            foreach ($changes['game_moves'] ?? [] as $game => $moves) {
+                $tags[] = ['moves', (string) $game, (string) $moves];
             }
 
             $tags[] = ['p', $admin->pubkey, '', 'change'];
@@ -1464,7 +1485,13 @@ final class SeasonChains
             $ok = $ok && count($pair) === 2 && $in($pair[0] ?? null, 'pairlimit.day') && $in($pair[1] ?? null, 'pairlimit.season');
         }
 
-        $ok = $ok && (! isset($changes['subtree']) || $in($changes['subtree'], 'subtree')) && (! isset($changes['moves']) || $in($changes['moves'], 'moves'));
+        $ok = $ok && (! isset($changes['subtree']) || $in($changes['subtree'], 'subtree')) && (! isset($changes['moves']) || $in($changes['moves'], 'moves'))
+            && (! isset($changes['subtree_pairlimit']) || $in($changes['subtree_pairlimit'], 'subtree_pairlimit'));
+
+        // Rule 2 per game: only a game that counts its moves (chess, a board game) has a minimum.
+        foreach ((array) ($changes['game_moves'] ?? []) as $game => $moves) {
+            $ok = $ok && is_string($game) && ($game === 'chess' || $registry->isBoard($game)) && $in($moves, 'moves');
+        }
 
         if (! $ok) {
             throw new SeasonReleaseRefused(__('A value is out of range. Check the limits next to each field.'));
