@@ -63,6 +63,8 @@ const NAVIGATE_SAFE_COMPONENTS = [
     'followsHere',
     // Work on a click only, nothing started in init().
     'nostrBar', 'profileBadge', 'nostrAction', 'pushToggle',
+    // The share button (resources/js/badgeShare.js), on the Season 1 wizard since P5: no init, the preview sheet moves on a click.
+    'sharePost',
     // The login buttons of the start page's "Mitspielen" (resources/js/nostrLogin.js): no init, nothing outside the element.
     'nostrLogin',
     // The profile page (user 2026-10-25): reads the relays once in init(), each socket closed on its answer or timeout.

@@ -47,8 +47,9 @@
         @endif
         <span class="grow max-lg:hidden"></span>
         <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <x-button :href="route('play')" data-test="{{ $test }}-play">{{ __('Play and mine') }}</x-button>
-            <a href="{{ route('mining') }}" @navigate(route('mining')) class="rv-lk text-[13px] whitespace-nowrap" data-test="{{ $test }}-chain">{{ __('Season chain') }}</a>
+            {{-- Plan "Season 1 matchmaking wizard", P5: the way into the season is the wizard; the chain has its own page. --}}
+            <x-season.mine-cta :test="$test.'-mine'" />
+            <a href="{{ route('mining.chain') }}" @navigate(route('mining.chain')) class="rv-lk text-[13px] whitespace-nowrap" data-test="{{ $test }}-chain">{{ __('Season chain') }}</a>
         </div>
     </section>
 @endif

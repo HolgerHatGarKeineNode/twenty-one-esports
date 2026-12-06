@@ -31,6 +31,9 @@
             @endif
         </div>
 
+        {{-- Plan "Season 1 matchmaking wizard", P5: the games that mine, an opponent who fits, the rated start. --}}
+        <x-season.mine-cta variant="strip" />
+
         {{-- Casual 1v1 (P23 S3): the quickest way into a Rocket League or EA FC match, the game picked here. --}}
         @if (\App\Support\Series\CasualLobby::games() !== [])
             <livewire:casual-play />

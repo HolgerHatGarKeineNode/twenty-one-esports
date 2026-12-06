@@ -139,6 +139,8 @@ new #[Title('Challenge a player')] #[Layout('layouts::app')] class extends Compo
         </h1>
         <p class="m-0 max-w-[68ch] text-[13px] text-ink-2">{{ __('Pick the game. Nothing is sent yet: the next page shows the challenge before you send it.') }}</p>
     </div>
+    {{-- Plan "Season 1 matchmaking wizard", P5: the rated way, with this opponent preselected in the wizard. --}}
+    <x-season.mine-cta variant="strip" :opponent="$opponent" />
 
     {{-- Two columns only where a column holds an option's line in one row (880 px container: 248 px for the text;
          the 720 px of the form pages would leave 168 px for a 234 px line). --}}

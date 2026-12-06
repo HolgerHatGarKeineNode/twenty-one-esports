@@ -1,4 +1,4 @@
-@props(['players' => [], 'viewer' => null])
+@props(['players' => [], 'viewer' => null, 'game' => null, 'mode' => null, 'rated' => true])
 
 {{--
     After a finished game (plan "Season vs. Casual", P5): the opponent list grows where people play. For each human
@@ -16,6 +16,10 @@
     other" (SeasonPath::missing()). The same for an opponent the gate would refuse (third review, finding 2): below the
     trust minimum or barred, their line reads ":name is not Trusted yet" (no rank number of another player) and their
     mutual state "You list each other"; "Rated next time?" heads the card only while one opponent could play rated.
+
+    Plan "Season 1 matchmaking wizard", P5: after a casual game (`rated` false) of a game that can mine (`game`, `mode`)
+    against one opponent, "Play this rated and mine" leads into the wizard with game, mode and that opponent preselected
+    (x-season.mine-cta; nothing while no season is live).
 --}}
 @php
     $viewer ??= auth()->user();
@@ -53,5 +57,8 @@
         @foreach ($opponents as $opponent)
             <livewire:opponent-button :player="$opponent" :inline="true" :after-game="true" :rated-next="$missing === null && ! isset($blocked[$opponent->id])" :key="'after-game-'.$opponent->id" />
         @endforeach
+        @if (! $rated && $game !== null && $opponents->count() === 1)
+            <x-season.mine-cta :game="$game" :mode="$mode" :opponent="$opponents->first()" :label="__('Play this rated and mine')" class="self-start max-sm:w-full" test="after-game-mine" />
+        @endif
     </section>
 @endif

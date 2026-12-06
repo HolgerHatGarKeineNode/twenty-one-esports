@@ -15,6 +15,8 @@ namespace App\Support\Cards;
  *   report of a series, a tournament's calendar event.
  * - `link`: the page the note links (an `r`), and for an "I'm in" post the
  *   tournament's page, which is the invite.
+ * - `mentionLead`: the word before the mentions' line ("GG" after a win);
+ *   null for a line of mentions alone (the nudge of an opponent invite).
  */
 final readonly class SharePost
 {
@@ -36,12 +38,13 @@ final readonly class SharePost
         public array $mentions = [],
         public ?array $quote = null,
         public bool $linkInSentence = false,
+        public ?string $mentionLead = 'GG',
     ) {}
 
     /** The same post with another sentence (the league voice's wording, BotVoice::sentence()). */
     public function withSentence(string $sentence): self
     {
-        return new self($this->type, $sentence, $this->cardUrl, $this->dimensions, $this->storyPath, $this->link, $this->mentions, $this->quote, $this->linkInSentence);
+        return new self($this->type, $sentence, $this->cardUrl, $this->dimensions, $this->storyPath, $this->link, $this->mentions, $this->quote, $this->linkInSentence, $this->mentionLead);
     }
 
     /** The card's path on this site, for the page's own preview and download. */

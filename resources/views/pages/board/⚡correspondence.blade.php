@@ -410,6 +410,9 @@ new #[Layout('layouts::app')] class extends Component {
         @endauth
     </section>
 
+    {{-- Plan "Season 1 matchmaking wizard", P5: rated correspondence mines; the wizard picks the opponent. --}}
+    <x-season.mine-cta variant="strip" :game="$slug" :mode="\App\Models\BoardGame::CORRESPONDENCE" />
+
     @if ($error)
         <p role="alert" class="m-0 rounded-lg bg-loss-tint px-4 py-3 text-[13px] text-loss" data-test="correspondence-error">{{ $error }}</p>
     @endif

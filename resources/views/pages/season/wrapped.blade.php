@@ -196,7 +196,7 @@
             </div>
             <nav class="flex flex-col" aria-label="{{ __('More') }}">
                 <a href="{{ route('players.show', $player->npub) }}" class="flex min-h-11 items-center gap-2 border-b border-hairline text-[14px]" data-test="wrapped-to-player"><x-icon name="user" :size="16" />{{ $isMe ? __('Your player page') : __(':name’s player page', ['name' => $name]) }}</a>
-                <a href="{{ route('mining') }}" class="flex min-h-11 items-center gap-2 border-b border-hairline text-[14px]" data-test="wrapped-to-season"><x-icon name="mining" :size="16" />{{ __('The season chain') }}</a>
+                <a href="{{ route('mining.chain') }}" class="flex min-h-11 items-center gap-2 border-b border-hairline text-[14px]" data-test="wrapped-to-season"><x-icon name="mining" :size="16" />{{ __('The season chain') }}</a>
             </nav>
         </aside>
     </div>

@@ -144,7 +144,7 @@ test('the wizard: a player below the minimum sees his rank against it and the wa
     miningWizardOpen($ana, [])
         ->assertSee('data-state="not-trusted"', false)->assertSee('data-empty="not-trusted"', false)
         ->assertSee('Rank 40 · Trusted from 50')->assertSee('not Trusted yet')
-        ->assertSee(route('settings.opponents').'#trust', false)->assertSee(route('invites.create'), false)
+        ->assertSee(route('settings.opponents').'#trust', false)->assertSee('data-type="opponent-invite"', false)
         ->assertDontSee('data-test="wizard-games"', false);
 });
 
@@ -348,7 +348,7 @@ test('the wizard: no mutual opponent puts the invite in place of the start, all 
     miningWizardAdds($ana, $ben);
 
     miningWizardOpen($ana[0])->assertSee('data-empty="no-mutual"', false)
-        ->assertSee(route('invites.create'), false)->assertDontSee('data-test="wizard-start-button"', false);
+        ->assertSee('data-type="opponent-invite"', false)->assertDontSee('data-test="wizard-start-button"', false);
 
     miningWizardAdds($ben, $ana);
     miningWizardPlay($ana[0], $ben[0]);
@@ -383,4 +383,27 @@ test('the wizard: the chain page /mining/chain survives a roundtrip, and a legac
     Livewire::test('pages::mining.chain')->call('$refresh')->assertOk()->assertSee('data-test="mining"', false);
     $this->get(route('mining'))->assertSee('location.replace', false)->assertSee(str_replace('/', '\\/', route('mining.chain')), false);
     expect(route('mining.chain'))->toEndWith('/mining/chain');
+});
+
+test('the wizard (P5): "waiting for :name" nudges that player on Nostr, and an invited opponent stays chosen through game and mode', function () {
+    miningWizardSeason();
+    [$ana, $ben] = [miningWizardPlayer('ana', 80, ['root-a', 100]), miningWizardPlayer('ben', 80, ['root-b', 100])];
+    miningWizardAdds($ana, $ben);
+
+    $html = miningWizardOpen($ana[0])->getContent();
+    $card = miningWizardCard($html, $ben[0]);
+    // The start card holds the one invite without a pick; the list's "Invite more opponents" waits for one.
+    expect(substr_count($html, 'data-type="opponent-invite"'))->toBe(1)->and($html)->not->toContain('data-test="wizard-invite-more"');
+    expect($card['action'])->toBe('nudge')
+        ->and($card['html'])->toContain('data-test="wizard-nudge"')->toContain('data-type="opponent-nudge"')
+        ->not->toContain(route('invites.create'));
+
+    // The invite landing leads here with the inviter preselected; picking the game and the mode keeps him.
+    miningWizardAdds($ben, $ana);
+    Livewire::withQueryParams(['opponent' => $ben[0]->npub])->actingAs($ana[0])->test('pages::mining')
+        ->call('pickGame', Blockli::SLUG)->assertSet('opponent', $ben[0]->npub)
+        ->call('pickMode', 'blitz')->assertSet('opponent', $ben[0]->npub)
+        ->assertSeeHtml('data-test="wizard-start-opponent">ben</b>')->assertSeeHtml('data-test="wizard-invite-more"')
+        ->assertSee('data-test="wizard-step-start"', false)->assertSee('Start the match')
+        ->call('$refresh')->assertOk();
 });

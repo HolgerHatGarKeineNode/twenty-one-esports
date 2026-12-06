@@ -265,7 +265,7 @@ new #[Layout('layouts::app', ['section' => 'ladder'])] class extends Component
                     {{-- The season this rated ladder belongs to, and the chain it mines into. --}}
                     <p class="m-0 flex flex-wrap items-center gap-2 text-xs" data-test="ladder-season">
                         <span class="inline-flex h-8 items-center gap-2 rounded-md bg-ground px-3 shadow-ring"><b>{{ \App\Support\Badges\BadgeCopy::season($context['slug']) }}</b><span class="text-ink-2">{{ __('since :date', ['date' => $context['since']->locale(app()->getLocale())->translatedFormat(app()->getLocale() === 'de' ? 'j. M' : 'M j')]) }}</span></span>
-                        <a href="{{ route('mining') }}" class="inline-flex h-8 items-center gap-2 rounded-md bg-ground px-3 text-ink shadow-ring hover:text-ink" data-test="ladder-chain">
+                        <a href="{{ route('mining.chain') }}" class="inline-flex h-8 items-center gap-2 rounded-md bg-ground px-3 text-ink shadow-ring hover:text-ink" data-test="ladder-chain">
                             <x-icon name="mining" :size="14" class="text-btc" />{{ $context['height'] === null ? __('Block 0') : __('Block :n', ['n' => $context['height']]) }}
                         </a>
                     </p>

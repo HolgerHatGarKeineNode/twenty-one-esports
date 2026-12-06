@@ -284,12 +284,12 @@ new #[Title('Challenge')] #[Layout('layouts::app', ['section' => 'chess'])] clas
                 <input id="player-search" type="search" wire:model.live.debounce.300ms="search" placeholder="{{ __('Search players') }}" autocomplete="off" data-test="player-search"
                        class="h-11 w-full rounded-lg border border-edge bg-ground px-3.5 text-sm text-ink placeholder:text-ink-3 lg:max-w-[360px]">
                 <div role="radiogroup" aria-labelledby="op-h" class="flex flex-col">
-                    <div class="hidden h-9 grid-cols-[minmax(0,1fr)_70px_120px_60px_90px] items-center gap-3 px-3 text-xs text-ink-2 md:grid">
+                    <div class="hidden h-9 grid-cols-[minmax(0,1fr)_80px_120px_60px_90px] items-center gap-3 px-3 text-xs text-ink-2 md:grid">
                         <span>{{ __('Player') }}</span><span>{{ __('Daily') }}</span><span>{{ __('Tier') }}</span><span>{{ __('Games') }}</span><span>{{ __('Status') }}</span>
                     </div>
                     @forelse ($this->players as $player)
                         <button type="button" role="radio" wire:key="p-{{ $player->id }}" x-on:click="$wire.pick({{ $player->id }})" aria-checked="{{ $opponent?->is($player) ? 'true' : 'false' }}" data-test="pick-player"
-                                @class(['grid min-h-12 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md border bg-transparent px-3 py-1.5 text-left text-[13px] text-ink md:grid-cols-[minmax(0,1fr)_70px_120px_60px_90px]',
+                                @class(['grid min-h-12 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md border bg-transparent px-3 py-1.5 text-left text-[13px] text-ink md:grid-cols-[minmax(0,1fr)_80px_120px_60px_90px]',
                                     'border-btc bg-btc-press' => $opponent?->is($player), 'border-transparent hover:bg-row-hover' => ! $opponent?->is($player)])>
                             <span class="flex min-w-0 items-center gap-2">
                                 <x-avatar :user="$player" :size="20" class="rounded-sm" />

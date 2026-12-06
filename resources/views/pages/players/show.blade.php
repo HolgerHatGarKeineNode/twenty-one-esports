@@ -104,6 +104,11 @@
                            class="btn-s flex h-11 shrink-0 items-center justify-center gap-2 rounded-md border border-edge px-4 text-sm whitespace-nowrap text-ink hover:text-ink max-lg:grow">
                             <x-icon name="calendar" :size="16" class="shrink-0" />{{ __('Schedule a 1v1') }}
                         </a>
+                        {{-- Plan "Season 1 matchmaking wizard", P5: this player preselected in the wizard (and the game they look for, when it
+                             mines), for a signed-in visitor only; nothing while no season is live. --}}
+                        @auth
+                            <x-season.mine-cta variant="secondary" :game="$casualGame !== '' ? $casualGame : null" :opponent="$user" :label="__('Challenge to :season', ['season' => \App\Support\Badges\BadgeCopy::season(\App\Support\SeasonChain\Seasons::live()?->slug ?? 'pre-season')])" class="max-lg:grow" />
+                        @endauth
                     </div>
                 @endunless
                 </div>

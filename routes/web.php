@@ -218,6 +218,8 @@ Route::livewire('ladder/{game}/{mode}', 'pages::ladder.show')->name('ladder.show
 Route::livewire('mining', 'pages::mining')->name('mining');
 // The season chain (P7c, at /mining until P4 of the wizard plan): tip, supply, eras, blocks and rules; the rest state before Block 0.
 Route::livewire('mining/chain', 'pages::mining.chain')->name('mining.chain');
+// The landing of a Nostr opponent invite (P5 of the wizard plan): add the inviter as an opponent, then on into the wizard.
+Route::livewire('mining/invite/{npub}', 'pages::mining.invite')->where('npub', 'npub1[02-9ac-hj-np-z]{58}')->name('mining.invite');
 
 Route::livewire('matches', 'pages::matches.index')->name('matches.index');
 Route::livewire('matches/{match}', 'pages::matches.show')->whereNumber('match')->name('matches.show');

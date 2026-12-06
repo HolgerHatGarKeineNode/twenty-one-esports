@@ -114,6 +114,8 @@ return [
     'stacker/⚡replays.blade.php' => ['T5 + Viewer', 'BlockfillReplays › BlockfillReplays'],
     // The season chain, the former /mining moved unchanged (plan "Season 1 matchmaking wizard", P4).
     'mining/⚡chain.blade.php' => ['T14', 'SeasonLive › SeasonLive'],
+    // The landing of a Nostr opponent invite (plan "Season 1 matchmaking wizard", P5): add the inviter, then the wizard; laid out like the invite landing, no board of its own yet (NEU, Scope).
+    'mining/⚡invite.blade.php' => ['T8 (NEU, Scope)', 'InviteLink › InviteLink'],
     'styleguide.blade.php' => ['-', null],
     'testing/js-throw.blade.php' => ['-', null],
     'tournaments/⚡archive.blade.php' => ['T6, T14', 'Archive › Archive'],

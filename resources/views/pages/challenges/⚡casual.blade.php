@@ -165,6 +165,8 @@ new #[Title('New 1v1 challenge')] #[Layout('layouts::app', ['section' => 'matche
 
 <div class="flex grow flex-col gap-5 px-4 pt-5 pb-28 lg:mx-auto lg:w-full lg:max-w-[720px] lg:px-4 lg:pt-8 lg:pb-10" data-test="casual-challenge-form">
     <h1 class="m-0 font-display text-[28px] font-bold">{{ __('New 1v1 challenge') }}</h1>
+    {{-- Plan "Season 1 matchmaking wizard", P5: a casual 1v1 never mines; the rated way in. --}}
+    <x-season.mine-cta variant="strip" />
 
     <section class="flex flex-col gap-4 rounded-lg bg-card px-4 py-5 lg:px-6">
         <label class="flex flex-col gap-1.5 text-[13px] text-ink-2">{{ __('Opponent') }}

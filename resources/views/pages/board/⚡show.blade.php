@@ -679,7 +679,7 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/bo
                 @endphp
                 @if ($rival !== null)
                     <div x-show="state.status === 'finished'" @if ($boardGame->isActive()) x-cloak @endif>
-                        <x-opponents.after-game :players="[$rival]" />
+                        <x-opponents.after-game :players="[$rival]" :game="$boardGame->game" :mode="$boardGame->mode" :rated="(bool) $boardGame->rated" />
                     </div>
                 @endif
 

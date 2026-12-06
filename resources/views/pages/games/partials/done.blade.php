@@ -158,7 +158,7 @@
 
     {{-- Plan "Season vs. Casual", P5: the opponent list grows here; add, accept, or "rated next time" (players only). --}}
     @if ($rival)
-        <x-opponents.after-game :players="[$rival]" class="lg:max-w-[720px]" />
+        <x-opponents.after-game :players="[$rival]" game="chess" :mode="$game->mode" :rated="(bool) $game->rated" class="lg:max-w-[720px]" />
     @endif
 
     {{-- Deadline missed (ChessStates) --}}

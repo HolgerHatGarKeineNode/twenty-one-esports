@@ -45,6 +45,9 @@
         {{-- A group's other games (Go's sizes), on the same tab: 12 px over the page's head (16 from lg), as on the ladder, so
              the switch reads with the game it names. --}}
         <x-game.group-switch :game="$game" :active="$active" class="mb-3 lg:mb-4" />
+        {{-- Plan "Season 1 matchmaking wizard", P5: the way into Season 1 (the wizard, this game preselected when it mines)
+             on every game page, one row over the hero; nothing while no season is live. --}}
+        <x-season.mine-cta variant="strip" :game="$game" class="mb-4 lg:mb-6" />
         @isset($top)
             {{-- Gone while nothing is in it, by the variant here: revamp-games.css `.gp-top:not(:has(*))` loses to the `flex`
                  utility (a later layer), and the empty slot kept its margin, 24 px of air over every lobby's hero from lg

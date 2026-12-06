@@ -211,7 +211,7 @@ final class RulesPage
                     : __("A game and mode without a weight does not mine. Both EA Sports FC editions share one share and one daily limit, and so do the board games nine men's morris and checkers."),
                 __('The board can change weights, shares and limits during a season; a change only counts for blocks after it.'),
             ],
-            'links' => [[__('The season and mining'), route('mining')]],
+            'links' => [[__('The season and mining'), route('mining.chain')]],
         ];
     }
 

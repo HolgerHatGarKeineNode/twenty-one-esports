@@ -92,6 +92,9 @@ new #[Title('Your page')] #[Layout('layouts::app')] class extends Component {
         <x-account.tabs active="overview" />
     </div>
 
+    {{-- Plan "Season 1 matchmaking wizard", P5: the way into Season 1, right under the player's tabs. --}}
+    <x-season.mine-cta variant="strip" />
+
     {{-- First steps: a brand-new player's page starts here. --}}
     @if ($fresh)
         @include('pages.me.partials.steps', ['steps' => $steps, 'done' => $stepsDone, 'lead' => true])

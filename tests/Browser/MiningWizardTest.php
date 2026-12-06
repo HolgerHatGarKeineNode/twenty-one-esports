@@ -266,3 +266,86 @@ test('the wizard fits every width from 390 to 1920 in German for an admin: no ov
         ->and($reads['1440x900']['start']['bottom'])->toBeLessThanOrEqual(900)
         ->and($reads['390x844']['start']['bottom'])->toBeLessThanOrEqual(844);
 });
+
+/** "Mine Season 1" on home and the wizard's invite in place of the start (P5): box, fold, overflow, squeeze and spill. */
+const MINING_WIZARD_P5_READ = <<<'JS'
+([selector, scope]) => {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;bottom:0;height:var(--tabbar-h);width:1px;visibility:hidden';
+    document.body.appendChild(probe);
+    const tabbar = Math.round(probe.getBoundingClientRect().height);
+    probe.remove();
+    const el = [...document.querySelectorAll(selector)].find((e) => e.checkVisibility());
+    const box = el?.getBoundingClientRect();
+    return {
+        lang: document.documentElement.lang,
+        fold: window.innerHeight - tabbar,
+        target: box ? { text: el.innerText.trim(), href: el.getAttribute('href'), top: Math.round(box.top), bottom: Math.round(box.bottom), left: Math.round(box.left), right: Math.round(box.right), height: Math.round(box.height), width: Math.round(box.width) } : null,
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        wide: [...document.querySelectorAll(scope + ' .rv-card, ' + scope + ' section')].filter((e) => e.checkVisibility() && e.scrollWidth - e.clientWidth > 0).map((e) => (e.dataset.test || e.tagName) + ' ' + e.scrollWidth + '/' + e.clientWidth),
+        empty: document.querySelector('[data-test=wizard-empty]')?.dataset.empty ?? null,
+        nudge: !!document.querySelector('[data-test=wizard-nudge] [data-test=share-post]'),
+    };
+}
+JS;
+
+test('P5: home\'s "Mine Season 1" and the wizard\'s Nostr invite with no mutual opponent fit 390 to 1920 in German for an admin, above the fold, quiet after a round trip', function () {
+    mwBrowserLeague();
+    // "Hal Finney Fanclub Präsident" lists the viewer, who does not list him back: no mutual opponent, one "waiting for".
+    $lonely = User::query()->where('name', 'Hal Finney Fanclub Präsident')->sole();
+    Admin::query()->create(['pubkey' => $lonely->pubkey]);
+    $pages = [
+        'home' => [route('home', absolute: false), '[data-test=home-season-band-mine]', '[data-test=home-season-band]'],
+        'wizard' => [route('mining', ['game' => Blockli::SLUG, 'mode' => 'blitz'], false), '[data-test=wizard-invite] [data-test=share-post]', '[data-test=mining-wizard]'],
+    ];
+    $found = [];
+    $reads = [];
+
+    foreach ([[390, 844], [1024, 768], [1440, 900], [1920, 1080]] as [$width, $height]) {
+        foreach ($pages as $name => [$path, $selector, $scope]) {
+            $page = mwBrowserOpen($lonely, $path, $width, $height);
+            $read = $page->evaluate(MINING_WIZARD_P5_READ, [$selector, $scope]);
+            $read['squeezed'] = $page->evaluate(BrowserConsole::SQUEEZED, [$scope]);
+            $read['spilled'] = $page->evaluate(BrowserConsole::SPILLED, [$scope]);
+            $read['loud'] = mwBrowserLoud($page);
+            $page->evaluate('() => { window.__errors = []; performance.clearResourceTimings(); window.Livewire?.all().forEach((c) => c.$wire.$refresh()); }');
+            mwBrowserSettle($page);
+            $read['loud after round trip'] = mwBrowserLoud($page);
+            $reads["{$name} {$width}x{$height}"] = $read;
+
+            if (($dir = getenv('MINING_WIZARD_SHOTS')) !== false && $dir !== '') {
+                File::ensureDirectoryExists($dir);
+                $page->screenshot(false, 'mining-wizard-tmp');
+                File::move(Screenshot::path('mining-wizard-tmp'), $dir."/p5-{$name}-{$width}x{$height}-de-admin.png");
+            }
+
+            $problems = array_filter([
+                'lang' => $read['lang'] !== 'de' ? $read['lang'] : null,
+                'overflow' => $read['overflow'] > 0 ? $read['overflow'] : null,
+                'wide' => $read['wide'] ?: null,
+                'squeezed' => $read['squeezed'] ?: null,
+                'spilled' => $read['spilled'] ?: null,
+                'target' => $read['target'] === null ? 'missing' : null,
+                'right edge' => $read['target'] !== null && $read['target']['right'] > $width ? $read['target']['right'] : null,
+                'loud' => $read['loud'] ?: null,
+                'loud after round trip' => $read['loud after round trip'] ?: null,
+            ]);
+            if ($problems !== []) {
+                $found["{$name} {$width}x{$height}"] = $problems;
+            }
+        }
+    }
+
+    fwrite(STDERR, 'mining p5 widths: '.json_encode(array_map(fn (array $r): array => ['target' => $r['target'], 'fold' => $r['fold'], 'overflow' => $r['overflow'], 'empty' => $r['empty'], 'nudge' => $r['nudge']], $reads), JSON_UNESCAPED_UNICODE).PHP_EOL);
+
+    expect($found)->toBe([])
+        ->and($reads['home 390x844']['target']['text'])->toBe('Season 1 schürfen')
+        ->and($reads['home 390x844']['target']['href'])->toBe(route('mining'))
+        ->and($reads['wizard 1440x900']['empty'])->toBe('no-mutual')
+        ->and($reads['wizard 1440x900']['nudge'])->toBeTrue();
+    // On a phone the wizard's empty state stands in the start card after the list (as the start card does without a
+    // pick, P4's layout); only the CTA of home is held to the first screen there.
+    foreach (['home 390x844', 'home 1440x900', 'wizard 1440x900'] as $key) {
+        expect($reads[$key]['target']['bottom'])->toBeLessThanOrEqual($reads[$key]['fold'], "{$key}: below the fold");
+    }
+});

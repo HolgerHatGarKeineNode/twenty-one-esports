@@ -233,7 +233,8 @@ const PAGE_BUDGETS = [
     // The Season 1 wizard (plan "Season 1 matchmaking wizard", P4), measured 2026-12-06 with no game chosen: the guest gets
     // the login card; the player (no trust run in this world) his path strip (trust facts, own list, who lists back) and
     // the not-Trusted card. With a trust run, a game chosen and opponents to check, see WIZARD_CHECK_BUDGET below.
-    'mining' => [2, 36],
+    // +1 for the player (P5): the Nostr invite's share button links the mining card, whose version reads the latest block.
+    'mining' => [2, 37],
     'games.index' => [5, 36],
     // +8 (plan "Refactor und Design-Revamp", P7, Mempool.dc.html): "gerade eben" (latest moves, results and checked runs,
     // HomeBoard::ticker()) and the proud moments (HomeBoard::pride()) the start page shows too; the advanced statistics
@@ -393,8 +394,9 @@ test('the live hero of /mining stays within its budget once a trust run exists',
  * /mining with chess blitz chosen and mutual opponents to check, for a Trusted viewer; measured on 2026-12-06:
  * 57, and 75 once the start card links the rated chess challenge (RatedChess::challengeUrl() reads the viewer's
  * gate, fair play and ladder once, for the selected opponent only, so the count stays the same for 2 and 8).
+ * 76 since P5: the Nostr invite's share button links the mining card, whose version reads the latest block.
  */
-const WIZARD_CHECK_BUDGET = 75;
+const WIZARD_CHECK_BUDGET = 76;
 
 test('the wizard with a game chosen stays within its budget, and eight opponents cost no more queries than two', function () {
     $this->travelTo(now()->setTime(12, 0));

@@ -146,7 +146,7 @@
                 <span class="bs-key bs-key--state"><span class="bs-chip" aria-hidden="true" style="border: 1px solid #ADADB0; background: linear-gradient(0deg, #ADADB0 50%, transparent 50%)"></span>{{ __('Playing, fills up as it goes') }}</span>
                 <span class="bs-key bs-key--state"><span class="bs-chip" aria-hidden="true" style="border: 2px solid #ADADB0"></span>{{ __('Up next') }}</span>
                 <span class="bs-key bs-key--state"><span class="bs-tag">{{ __('casual') }}</span>{{ __('Unrated') }}</span>
-                <a href="{{ route('mining') }}" class="bs-key bs-key--chain" data-test="strip-legend-chain"><span class="bs-mini" aria-hidden="true"></span>{{ $chainLive ? __('Rated wins mine a block of the season chain') : __('Season chain') }}</a>
+                <a href="{{ route('mining.chain') }}" class="bs-key bs-key--chain" data-test="strip-legend-chain"><span class="bs-mini" aria-hidden="true"></span>{{ $chainLive ? __('Rated wins mine a block of the season chain') : __('Season chain') }}</a>
             </div>
         </div>
     @endif

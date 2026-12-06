@@ -249,6 +249,8 @@ new #[Title('Your correspondence games')] #[Layout('layouts::app', ['section' =>
         @php($withGo = \App\Games\Go::home() !== null)
         <span class="rv-m text-[13px]">{{ $withGo ? __('Chess, Blockli, nine men\'s morris, checkers, Go: one list') : __('Chess, Blockli, nine men\'s morris, checkers: one list') }}</span>
     </div>
+    {{-- Plan "Season 1 matchmaking wizard", P5: one move a day mines too (daily chess at weight 2000). --}}
+    <x-season.mine-cta variant="strip" />
 
     @if (session('status'))
         <p role="status" class="m-0 rounded-[4px] bg-win-tint px-4 py-3 text-[13px] text-win">{{ session('status') }}</p>

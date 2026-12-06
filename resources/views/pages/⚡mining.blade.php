@@ -91,7 +91,8 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
         $this->game = $slug;
         // A game with one mode needs no choice.
         $this->mode = count($tile['modes']) === 1 ? (string) array_key_first($tile['modes']) : null;
-        $this->opponent = null;
+        // The opponent stays (P5: an invite or a player page preselects them before the game is chosen); selected()
+        // takes them only when they mine in the chosen game and mode.
         unset($this->tile, $this->chosenMode, $this->verdicts, $this->selected, $this->chessChallengeUrl);
     }
 
@@ -102,7 +103,6 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
         }
 
         $this->mode = $mode;
-        $this->opponent = null;
         unset($this->chosenMode, $this->verdicts, $this->selected, $this->chessChallengeUrl);
     }
 
@@ -534,10 +534,12 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
         ['game', __('Game'), $tile['name'] ?? null],
         ['mode', __('Mode'), $tile !== null && $mode !== null ? $this->modeLabel($tile['slug'], $mode) : null],
         ['opponent', __('Opponent'), $hyper && $mode !== null ? __('At the table') : $selected?->opponent->displayName()],
-        ['start', __('Start'), $mode !== null && ($hyper || $selected !== null) ? __('Block :height', ['height' => $this->nextBlock]) : null],
+        ['start', __('Start the match'), $mode !== null && ($hyper || $selected !== null) ? __('Block :height', ['height' => $this->nextBlock]) : null],
     ];
     $nowStep = collect($steps)->search(fn (array $step): bool => $step[2] === null);
-    $invite = route('invites.create');
+    // The Nostr opponent invite (P5): a note the viewer signs ("add me as an opponent, then we mine"), SharePosts
+    // `opponent-invite`; full width where it takes the start button's place.
+    $inviteWide = '[&_[data-test=share-post]]:h-[52px] [&_[data-test=share-post]]:w-full';
 @endphp
 
 {{--
@@ -618,7 +620,7 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                 <h2 class="rv-h2">{{ $trust['available'] ? __('You have rank :rank of :minimum', ['rank' => $trust['rank'], 'minimum' => $trust['minimum']]) : __('Trust ranks are not computed yet') }}</h2>
                 <p class="m-0 max-w-[60ch] text-[13px] text-ink-2">{{ __('From :minimum you are Trusted. A member who lists you as an opponent raises your rank.', ['minimum' => $trust['minimum']]) }}</p>
                 <div class="flex flex-wrap gap-3">
-                    <a href="{{ $invite }}" class="rv-b" data-test="wizard-invite">{{ __('Invite a member') }}</a>
+                    <div data-test="wizard-invite"><livewire:share-button type="opponent-invite" moment="season" :label="__('Invite a member')" :downloads="false" wire:key="wizard-invite-trust" /></div>
                     <a href="{{ route('settings.opponents') }}#trust" class="rv-b2">{{ __('How trust rises') }}</a>
                 </div>
             </section>
@@ -783,8 +785,8 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                                                         <livewire:opponent-button :player="$user" inline :note="false" :wire:key="'wizard-add-'.$user->id" />
                                                         @break
                                                     @case ('nudge')
-                                                        {{-- P5 replaces this with the Nostr nudge; until then the invite page. --}}
-                                                        <a href="{{ $invite }}" class="rv-b2 is-sm whitespace-nowrap max-md:w-full" data-test="wizard-nudge">{{ __('Nudge on Nostr') }}</a>
+                                                        {{-- The Nostr nudge (P5): the invite note, mentioning the player who has not listed the viewer back. --}}
+                                                        <div class="min-w-0 max-md:w-full" data-test="wizard-nudge"><livewire:share-button type="opponent-nudge" :moment="$user->npub" :label="__('Nudge on Nostr')" :downloads="false" :wire:key="'wizard-nudge-'.$user->id" /></div>
                                                         @break
                                                     @case ('trust')
                                                         <a href="{{ route('settings.opponents') }}#trust" class="rv-b2 is-sm whitespace-nowrap max-md:w-full">{{ __('How trust rises') }}</a>
@@ -811,7 +813,10 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                                 </div>
                             @endforeach
 
-                            <a href="{{ $invite }}" class="rv-b2 self-start" data-test="wizard-invite-more"><x-icon name="user" :size="14" />{{ __('Invite more opponents') }}</a>
+                            {{-- Without a pick the start card holds the same invite (no mutual opponent, all blocked): one button, not two. --}}
+                            @if ($selected !== null)
+                            <div class="self-start" data-test="wizard-invite-more"><livewire:share-button type="opponent-invite" moment="season" :label="__('Invite more opponents')" :downloads="false" wire:key="wizard-invite-more" /></div>
+                            @endif
                         </section>
                     @endif
 
@@ -829,10 +834,10 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                 </div>
 
                 {{-- The start card (right column; on a phone after the list, the sticky bar above stands in for it). --}}
-                <aside class="flex min-w-0 flex-col gap-4 lg:col-span-5 xl:col-span-4" aria-label="{{ __('Start') }}">
+                <aside class="flex min-w-0 flex-col gap-4 lg:col-span-5 xl:col-span-4" aria-label="{{ __('Start the match') }}">
                     <section class="rv-card flex flex-col gap-3 p-4 lg:p-6" data-test="wizard-start">
                         <div class="flex items-baseline justify-between gap-3">
-                            <h2 class="rv-h2">{{ __('Start') }}</h2>
+                            <h2 class="rv-h2">{{ __('Start the match') }}</h2>
                             @if ($verdicts !== [])
                                 <span class="rv-m inline-flex items-center gap-1.5"><x-icon name="clock" :size="14" />{{ __('checked now') }}</span>
                             @endif
@@ -877,17 +882,17 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                                 </div>
                             @endif
                         @elseif ($lists['mutual'] === [])
-                            {{-- No mutual opponent (T10): the invite takes the start button's place; P5 brings the Nostr invite. --}}
+                            {{-- No mutual opponent (T10): the Nostr invite (P5) takes the start button's place. --}}
                             <div class="flex flex-col gap-2" data-test="wizard-empty" data-empty="no-mutual">
                                 <b class="text-[15px]">{{ __('Nobody fits yet: invite opponents') }}</b>
                                 <p class="m-0 text-[13px] text-ink-2">{{ __('Whoever lists you back stands here with a challenge.') }}</p>
-                                <a href="{{ $invite }}" class="rv-b h-[52px] w-full" data-test="wizard-invite">{{ __('Invite opponents') }}</a>
+                                <div class="{{ $inviteWide }}" data-test="wizard-invite"><livewire:share-button type="opponent-invite" moment="season" :label="__('Invite opponents')" :downloads="false" wire:key="wizard-invite-empty" /></div>
                             </div>
                         @else
                             <div class="flex flex-col gap-2" data-test="wizard-empty" data-empty="all-blocked">
                                 <b class="text-[15px]">{{ trans_choice('Your :count opponent is blocked right now|All :count opponents are blocked right now', $counts['blocked']) }}</b>
                                 <p class="m-0 text-[13px] text-ink-2">{{ __('More opponents, more matches.') }}</p>
-                                <a href="{{ $invite }}" class="rv-b h-[52px] w-full" data-test="wizard-invite">{{ __('Invite opponents') }}</a>
+                                <div class="{{ $inviteWide }}" data-test="wizard-invite"><livewire:share-button type="opponent-invite" moment="season" :label="__('Invite opponents')" :downloads="false" wire:key="wizard-invite-blocked" /></div>
                                 <a href="#wizard-opponents-h" class="rv-b2 w-full">{{ __('See the blocks') }}</a>
                             </div>
                         @endif

@@ -327,3 +327,30 @@ test('the season band on home and /matches says what rated needs and leads to th
             ->and($html)->toContain('id="season-how"');
     }
 });
+
+test('after a casual game each player gets "Play this rated and mine" into the wizard with the game, mode and the other player; a rated game and no season show none', function () {
+    $game = opponentsReachFinishedChess($this->anna, $this->bert);
+    $mine = function (User $viewer, ChessGame $game): array {
+        $html = (string) $this->actingAs($viewer)->get(route('games.show', $game))->assertOk()->getContent();
+        preg_match_all('/<a href="([^"]*)"[^>]*data-test="after-game-mine"/', $html, $matches);
+
+        return array_map('html_entity_decode', $matches[1]);
+    };
+
+    expect($mine($this->anna, $game))->toBe([]);
+
+    openSeason();
+    expect($mine($this->anna, $game))->toBe([route('mining', ['game' => 'chess', 'mode' => 'blitz', 'opponent' => $this->bert->npub])])
+        ->and($mine($this->bert, $game))->toBe([route('mining', ['game' => 'chess', 'mode' => 'blitz', 'opponent' => $this->anna->npub])]);
+
+    $game->forceFill(['rated' => true])->save();
+    expect($mine($this->anna, $game))->toBe([]);
+
+    // A casual board game: the same link with the board game and its mode.
+    CheckersGame::play();
+    $challenges = app(BoardChallenges::class);
+    $board = $challenges->accept($challenges->challenge($this->anna, $this->bert, 'checkers', 'white'), $this->bert);
+    $board->forceFill(['status' => 'finished', 'result' => '1-0', 'ended_at' => now()])->save();
+    $html = (string) $this->actingAs($this->anna)->get(route('board.show', $board))->assertOk()->getContent();
+    expect($html)->toContain('href="'.e(route('mining', ['game' => 'checkers', 'mode' => $board->mode, 'opponent' => $this->bert->npub])).'"');
+});

@@ -769,6 +769,9 @@ new #[Title('New challenge')] #[Layout('layouts::app', ['section' => 'games'])] 
         @endif
     </header>
 
+    {{-- Plan "Season 1 matchmaking wizard", P5: series do not mine at Block 0; the games that do are one click away. --}}
+    <x-season.mine-cta variant="strip" />
+
     @if ($mine->isEmpty())
         <div class="mx-auto w-full max-w-[720px] rounded-[4px] bg-card px-4 py-5 lg:px-6" data-test="no-lineup">
             <x-empty-state :heading="$me->clanMember ? __('You captain no lineup yet') : __('You aren\'t in a clan yet')"

@@ -163,6 +163,9 @@ new #[Title('Opponents')] class extends Component {
         </p>
     @endif
 
+    {{-- Plan "Season 1 matchmaking wizard", P5: what the list is for, one click away: the wizard checks every opponent. --}}
+    <x-season.mine-cta variant="strip" />
+
     @error('opponents')<p class="m-0 rounded-lg bg-loss-tint px-4 py-3 text-[13px] text-loss" role="alert">{{ $message }}</p>@enderror
     <p x-show="error" x-text="error" x-cloak class="m-0 rounded-lg bg-loss-tint px-4 py-3 text-[13px] text-loss" role="alert"></p>
 

@@ -9882,5 +9882,18 @@
     "a rated game is signed by the league and attested to the season chain": "eine gewertete Partie signiert die Liga und bestätigt sie in der Season-Chain",
     ":mode · Rated · colours drawn at random": ":mode · Gewertet · Farben werden ausgelost",
     "Accept casual": "Ungewertet annehmen",
-    "Invite casual instead": "Stattdessen ungewertet einladen"
+    "Invite casual instead": "Stattdessen ungewertet einladen",
+    "Add me as an opponent on TWENTY ONE Esports, then we mine :season together.": "Trag mich auf TWENTY ONE Esports als Gegner ein, dann schürfen wir zusammen :season.",
+    "I added you as an opponent on TWENTY ONE Esports. Add me back, then we mine :season together.": "Ich hab dich auf TWENTY ONE Esports als Gegner eingetragen. Trag mich auch ein, dann schürfen wir zusammen :season.",
+    "Play this rated and mine": "Gewertet spielen und schürfen",
+    "Start the match": "Los geht's",
+    ":name invites you to mine :season": ":name lädt dich ein, :season zu schürfen",
+    "Add each other as opponents, then every fair rated win between you mines a block of the season chain.": "Tragt euch gegenseitig als Gegner ein, dann schürft jeder faire gewertete Sieg zwischen euch einen Block der Season-Chain.",
+    "Invite from": "Einladung von",
+    "Your invite to :season": "Deine Einladung zu :season",
+    ":name wants to mine :season with you": ":name will mit dir :season schürfen",
+    "Players who open this link can add you as an opponent with one tap.": "Wer diesen Link öffnet, trägt dich mit einem Tipp als Gegner ein.",
+    "Open the wizard": "Zum Assistenten",
+    "On to the wizard": "Weiter zum Assistenten",
+    "Log in first, then add :name with one tap": "Erst anmelden, dann :name mit einem Tipp eintragen"
 }

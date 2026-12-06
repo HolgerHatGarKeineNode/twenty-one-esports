@@ -32,7 +32,7 @@
         <h2 id="season-h" class="rv-h3">{{ __('Season') }}</h2>
         <span class="rv-tag">{{ $tag }}</span>
         <span class="grow"></span>
-        <a href="{{ route('mining') }}" @navigate(route('mining')) class="rv-lk text-[13px]">{{ __('Open it') }}</a>
+        <a href="{{ route('mining.chain') }}" @navigate(route('mining.chain')) class="rv-lk text-[13px]">{{ __('Open it') }}</a>
     </div>
 
     @if ($season['live'])
@@ -94,7 +94,7 @@
         <h2 id="season-h-phone" class="rv-h3">{{ __('Season') }}</h2>
         <span class="rv-tag">{{ $season['live'] ? __('Live now') : __('Block 0 soon') }}</span>
         <span class="grow"></span>
-        <a href="{{ route('mining') }}" @navigate(route('mining')) class="rv-lk inline-flex min-h-6 items-center text-[13px]">{{ __('Open it') }}</a>
+        <a href="{{ route('mining.chain') }}" @navigate(route('mining.chain')) class="rv-lk inline-flex min-h-6 items-center text-[13px]">{{ __('Open it') }}</a>
     </div>
 
     @if ($season['live'])
