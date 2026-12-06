@@ -266,7 +266,7 @@ test('the live season band leads / and /matches at 390 and 1920 px as a German a
             if (! band) { return null; }
             const box = band.getBoundingClientRect();
             const wrapped = [...band.querySelectorAll('a, li')].filter((el) => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > box.right + 1).map((el) => el.innerText);
-            const play = band.querySelector(`[data-test=${test}-play]`).getBoundingClientRect();
+            const play = band.querySelector(`[data-test=${test}-mine]`).getBoundingClientRect();
             return { top: Math.round(box.top + scrollY), height: Math.round(box.height), right: Math.round(box.right), wrapped, playHeight: Math.round(play.height), lang: document.documentElement.lang };
         }
         JS;

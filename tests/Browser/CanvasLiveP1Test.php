@@ -507,7 +507,7 @@ test('P1 button hierarchy: the one primary action of each page is the orange but
         'organizers' => [$admin, '/admin/organizers', '[data-test=organizer-add]', null, null],
         'fair-play' => [$admin, '/admin/fair-play', null, null, '[data-test=fair-play-link]'],
         'dispute' => [$admin, route('admin.disputes.show', $dispute, false), '[data-test=confirm-decision]', '[data-test=ask-new-report]', null],
-        'strongest' => [null, '/ladder/strongest', '[data-test=strongest-play]', 'main a[href$="/mining"].btn-s', null],
+        'strongest' => [null, '/ladder/strongest', '[data-test=strongest-play]', 'main a[href$="/mining/chain"].btn-s', null],
         'live-chat' => [null, '/live', '[data-test=live-chat-login]', null, null],
     ];
     $found = [];

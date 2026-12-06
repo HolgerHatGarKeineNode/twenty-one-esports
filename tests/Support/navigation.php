@@ -66,6 +66,8 @@ const NAV_PAGES = [
     'ladder.strongest' => ['roles' => NAV_ROLES, 'max' => 1],
     'players.show' => ['roles' => NAV_ROLES, 'max' => 2],
     'mining' => ['roles' => NAV_ROLES, 'max' => 1],
+    // The season chain moved here from /mining (plan "Season 1 matchmaking wizard", P4): one click from the wizard's "The chain" link.
+    'mining.chain' => ['roles' => NAV_ROLES, 'max' => 2],
     'matches.index' => ['roles' => NAV_ROLES, 'max' => 1],
     'matches.show' => ['roles' => NAV_ROLES, 'max' => 2],
     'matches.room' => ['roles' => ['captain'], 'max' => 3],
@@ -134,6 +136,7 @@ const NAV_PAGES = [
  * @var array<string, string>
  */
 const NAV_NOT_PAGES = [
+    'mining.invite' => 'the Nostr opponent invite landing: reached from a shared note, per inviter, noindex',
     'tournaments.bracket-data' => 'JSON for the 3D bracket view on the tournament page, not a page',
     'invites.link' => 'entry point: the invite link a player shares outside the app',
     'challenges.casual' => 'entry point: "Schedule a 1v1" from the casual 1v1 module and a player page, always with ?to=',
