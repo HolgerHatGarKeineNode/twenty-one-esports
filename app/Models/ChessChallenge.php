@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Enums\ChessInviteStatus;
+use App\Support\Badges\BadgeCopy;
+use App\Support\Series\Ladders;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -69,5 +71,17 @@ class ChessChallenge extends Model
     public function isOpen(): bool
     {
         return $this->status === ChessInviteStatus::Pending && $this->expires_at->isFuture();
+    }
+
+    /** What the challenge is for, as players read it: Casual, or the live season's name (Rated without one). */
+    public function typeLabel(): string
+    {
+        if (! $this->rated) {
+            return __('Casual');
+        }
+
+        $season = Ladders::season();
+
+        return $season === null ? __('Rated') : BadgeCopy::season($season);
     }
 }

@@ -75,7 +75,7 @@ const lookup = {
     'ws://lookup': {
         events: [
             signed(erinSecret, 10050, [['relay', 'wss://erin-dm.example']]),
-            signed(finnSecret, 10002, [['r', 'ws://finn-inbox', 'read']]),
+            signed(finnSecret, 10002, [['r', 'wss://finn-inbox.example', 'read']]),
             signed(aliceSecret, 10050, [['relay', 'wss://alice-dm.example']]),
         ],
     },
@@ -129,7 +129,7 @@ test('the click: NIP-17 to a recipient with DM relays, NIP-04 held back for one 
     const kind4 = sent.slice(before).filter((entry) => entry.event.kind === 4);
 
     assert.deepEqual(second.map((result) => [result.status, result.format]), [['sent', 'nip04']]);
-    assert.ok(kind4.some((entry) => entry.url === 'ws://finn-inbox'));
+    assert.ok(kind4.some((entry) => entry.url === 'wss://finn-inbox.example/'));
     assert.ok(kind4.every((entry) => entry.event.tags.some((tag) => tag[0] === 'p' && tag[1] === finn)));
     assert.equal(sent.slice(before).some((entry) => entry.event.tags.some((tag) => tag[1] === erin)), false);
 

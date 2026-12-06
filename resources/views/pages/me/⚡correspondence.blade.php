@@ -5,10 +5,8 @@ use App\Enums\ChessGameStatus;
 use App\Models\ChessChallenge;
 use App\Models\ChessGame;
 use App\Models\User;
-use App\Support\Badges\BadgeCopy;
 use App\Support\Chess\ChessRuleViolation;
 use App\Support\Chess\DailyChallenges;
-use App\Support\Series\Ladders;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
@@ -45,13 +43,7 @@ new #[Title('Your correspondence games')] #[Layout('layouts::app', ['section' =>
     /** What a challenge counts for: the live season's name for a rated one ("Season 1"), "Casual" otherwise. */
     public function challengeType(ChessChallenge $challenge): string
     {
-        if (! $challenge->rated) {
-            return __('Casual');
-        }
-
-        $season = Ladders::season();
-
-        return $season === null ? __('Rated') : BadgeCopy::season($season);
+        return $challenge->typeLabel();
     }
 
     /**

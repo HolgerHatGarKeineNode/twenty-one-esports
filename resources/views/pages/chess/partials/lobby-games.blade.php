@@ -46,7 +46,7 @@
                         <x-avatar :user="$challenge->challenger" :size="28" class="rounded-sm" />
                         <span class="flex min-w-0 grow flex-col gap-0.5">
                             <b class="truncate text-[13px]">{{ $challenge->challenger->displayName() }}</b>
-                            <span class="text-xs text-ink-2">{{ __('Daily chess · Casual · you play :color', ['color' => match ($challenge->color) { 'white' => __('Black'), 'black' => __('White'), default => __('a random colour') }]) }}</span>
+                            <span class="text-xs text-ink-2">{{ __('Daily chess · :type · you play :color', ['type' => $challenge->typeLabel(), 'color' => match ($challenge->color) { 'white' => __('Black'), 'black' => __('White'), default => __('a random colour') }]) }}</span>
                         </span>
                         <span class="{{ $tag }} bg-btc-press text-btc-hi">{{ __('challenges you') }}</span>
                     </span>

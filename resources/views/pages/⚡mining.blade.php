@@ -907,7 +907,7 @@ new #[Layout('layouts::app', ['section' => 'mining'])] class extends Component
                     <span class="rv-m">{{ __('Your opponent list') }}</span>
                     <b class="text-[15px] whitespace-nowrap">{{ trans_choice(':count mutual|:count mutual', count($lists['mutual'])) }} <span class="text-xs font-normal text-ink-2">{{ __('of :count', ['count' => count($lists['entries'])]) }}</span></b>
                     {{-- Managing the list is the settings page's (add, remove, the requests' facts): the link leaves and says so. --}}
-                    <a href="{{ route('settings.opponents') }}" class="rv-lk inline-flex items-center gap-1 self-start text-[13px]" data-test="wizard-manage-list"><x-icon name="settings" :size="12" class="shrink-0" />{{ __('Manage the list in Settings') }}</a>
+                    <a href="{{ route('settings.opponents') }}" class="rv-lk inline-flex items-center gap-1 self-start text-[13px] whitespace-nowrap" aria-label="{{ __('Manage the list in Settings') }}" title="{{ __('Manage the list in Settings') }}" data-test="wizard-manage-list"><x-icon name="settings" :size="12" class="shrink-0" />{{ __('Manage the list') }}</a>
                 </div>
             </div>
             <div class="flex items-start gap-3 p-4" data-test="wizard-path-requests">

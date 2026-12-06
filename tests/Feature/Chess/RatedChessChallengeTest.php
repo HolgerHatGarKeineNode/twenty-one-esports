@@ -167,6 +167,17 @@ test('your correspondence games say whether a chess challenge is rated (the seas
         ->and($html)->not->toContain('Daily chess · '.($rated ? 'Casual' : BadgeCopy::season($this->season->slug)).' ·');
 })->with(['rated' => true, 'casual' => false]);
 
+test('the chess lobby says whether a received daily challenge is for the season or casual', function (bool $rated) {
+    app()->instance(TrustFacts::class, ratedChallengeFacts());
+    [$me, $rival] = [ratedChallengePlayer(), ratedChallengePlayer()];
+    app(DailyChallenges::class)->challenge($rival, $me, 'white', '', $rated);
+    $type = $rated ? BadgeCopy::season($this->season->slug) : 'Casual';
+
+    $html = $this->actingAs($me)->get(route('chess.lobby'))->assertOk()->getContent();
+
+    expect($html)->toMatch('/data-test="lobby-daily-challenge".*?Daily chess · '.preg_quote($type, '/').' · you play Black/s');
+})->with(['rated' => true, 'casual' => false]);
+
 test('a pair that does not list each other: the rated choice shows the reason and casual instead, the rated send is refused, the casual one goes out', function () {
     app()->instance(TrustFacts::class, ratedChallengeFacts(connected: false));
     [$me, $friend] = [ratedChallengePlayer(), ratedChallengePlayer('chess/blitz')];
