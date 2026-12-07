@@ -37,7 +37,7 @@ use App\Support\Board\NineMensMorrisRules;
 final class BoardMoments
 {
     /** Spoken game names by registry slug, or by the slug of a game's group (Go: one name for its three sizes). */
-    public const NAMES = ['blockli' => 'Blockli', 'blockspace' => 'Blockspace', 'nine-mens-morris' => 'Mühle', 'checkers' => 'Dame', Go::GROUP => 'Go'];
+    public const NAMES = ['blockli' => 'Blockli', 'blockli-go' => 'Blockli Go', 'blockspace' => 'Blockspace', 'nine-mens-morris' => 'Mühle', 'checkers' => 'Dame', Go::GROUP => 'Go'];
 
     /** A race score margin up to this is close. */
     public const CLOSE_RACE = 1.0;

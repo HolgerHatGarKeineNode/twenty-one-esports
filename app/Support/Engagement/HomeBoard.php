@@ -68,9 +68,10 @@ final class HomeBoard
 {
     /**
      * The browser games in the order of the plan (user 2026-10-10: Pong second, so the coloured covers lead); Go after
-     * Checkers (2026-10-27). A group of games (GameRegistry::groupOf()) stands here by its group's slug: one tile.
+     * Checkers (2026-10-27); Blockli Go after Blockli (2026-12-07). A group of games (GameRegistry::groupOf()) stands
+     * here by its group's slug: one tile.
      */
-    public const BROWSER_ORDER = [Hyperbitcoinization::SLUG, ProofOfPong::SLUG, 'chess', Blockfill::SLUG, 'blockli', 'blockspace', 'nine-mens-morris', 'checkers', Go::GROUP];
+    public const BROWSER_ORDER = [Hyperbitcoinization::SLUG, ProofOfPong::SLUG, 'chess', Blockfill::SLUG, 'blockli', 'blockli-go', 'blockspace', 'nine-mens-morris', 'checkers', Go::GROUP];
 
     public const OWN_ORDER = ['rocket-league', 'ea-sports-fc-27', 'ea-sports-fc-26', 'age-of-empires-2', TrackmaniaNationsForever::SLUG];
 

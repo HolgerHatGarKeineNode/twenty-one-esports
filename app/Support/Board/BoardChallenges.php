@@ -86,10 +86,13 @@ final class BoardChallenges
 
     /**
      * @param  string  $color  the challenger's colour: random, white or black (checked here, it comes from a form)
+     * @param  string|null  $variant  in a game with variants (BoardGame::variants(), Blockli Go's block breaker) one of
+     *                                them or `random`, a draw at the accept; null for the game's default (checked here,
+     *                                it comes from a form; ignored for a game without variants)
      *
      * @throws BoardRuleViolation
      */
-    public function challenge(User $challenger, User $challenged, string $slug, string $color = 'random', bool $rated = false, ?string $message = null): BoardChallenge
+    public function challenge(User $challenger, User $challenged, string $slug, string $color = 'random', bool $rated = false, ?string $message = null, ?string $variant = null): BoardChallenge
     {
         if ($challenger->is($challenged)) {
             throw new BoardRuleViolation('challenge_self');
@@ -108,6 +111,13 @@ final class BoardChallenges
 
         if (! in_array($color, self::COLORS, true)) {
             throw new BoardRuleViolation('challenge_color');
+        }
+
+        $variants = $definition->variants();
+        $variant = $variants === [] ? null : ($variant ?? $definition->defaultVariant());
+
+        if ($variant !== null && $variant !== BoardGameDefinition::RANDOM_VARIANT && ! array_key_exists($variant, $variants)) {
+            throw new BoardRuleViolation('variant');
         }
 
         $message = trim((string) $message);
@@ -151,6 +161,7 @@ final class BoardChallenges
             'mode' => BoardGame::CORRESPONDENCE,
             'color' => $color,
             'rated' => $rated,
+            'variant' => $variant,
             'message' => $message === '' ? null : $message,
             'status' => BoardInviteStatus::Pending,
             'expires_at' => now()->addHours((int) config('esports.board_games.correspondence.challenge_hours')),
@@ -251,7 +262,8 @@ final class BoardChallenges
                 $gate = $this->rated->pin($white, $black) ?? throw new BoardRuleViolation('rated_pair', RatedTrustGate::NOT_CONNECTED);
             }
 
-            $game = $this->games->start($challenge->game, $white, $black, BoardGame::CORRESPONDENCE, ratedGate: $gate);
+            // The variant asked for (a draw for `random`), the game's default for a challenge from before there was one.
+            $game = $this->games->start($challenge->game, $white, $black, BoardGame::CORRESPONDENCE, ratedGate: $gate, variant: $challenge->variant);
 
             // A rated challenge whose ladder closed in between would start casual: refuse instead.
             if ($challenge->rated && ! $game->rated) {

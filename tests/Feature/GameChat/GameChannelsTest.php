@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Process;
 use Livewire\Livewire;
 use Tests\Support\BlockfillOn;
+use Tests\Support\BlockliGoOn;
 use Tests\Support\CheckersGame;
 use Tests\Support\HyperOn;
 use Tests\Support\NineMensMorrisOn;
@@ -49,8 +50,8 @@ test('each game has its own channel, fixed by the creator, and the league key si
     $ids = array_map(fn (string $game): ?string => GameChannels::channelId($game), array_keys(GameChannels::GAMES));
     $signed = SignedEvent::fromInput($league->sign(40, [], GameChannels::createContent('rocket-league'), GameChannels::CREATED_AT));
 
-    expect(array_keys(GameChannels::GAMES))->toBe(['chess', 'rocket-league', 'ea-sports-fc-26', 'ea-sports-fc-27', 'nine-mens-morris', 'checkers', 'age-of-empires-2', 'tmnf', 'blockfill', 'blockli', 'hyperbitcoinization', 'proof-of-pong', 'blockspace', 'go'])
-        ->and(array_unique($ids))->toHaveCount(14)
+    expect(array_keys(GameChannels::GAMES))->toBe(['chess', 'rocket-league', 'ea-sports-fc-26', 'ea-sports-fc-27', 'nine-mens-morris', 'checkers', 'age-of-empires-2', 'tmnf', 'blockfill', 'blockli', 'hyperbitcoinization', 'proof-of-pong', 'blockspace', 'go', 'blockli-go'])
+        ->and(array_unique($ids))->toHaveCount(15)
         ->and($ids)->each->toMatch('/^[0-9a-f]{64}$/')
         ->and(GameChannels::channelId('rocket-league'))->toBe($signed?->id)
         ->and($signed?->hasValidSignature())->toBeTrue()
@@ -100,6 +101,8 @@ test('the board games add two channels and change none of the four: every id of 
         'blockspace' => '407c5fd6aa1804397ec6478374e07a1055bc846b6563647797a1d2e686ea1b7a',
         // Go, one channel for its three sizes (2026-11-14), equal to nostr-tools' getEventHash.
         'go' => 'b107d16f48bd8e217071cc8d5b73c18365c837c796c43f37898a9f4e4387342e',
+        // Blockli Go (2026-12-07), equal to nostr-tools' getEventHash.
+        'blockli-go' => '665f0a0fc24a6cf70df57d2422e4d42a49a992a782d6c82256f75311b3611483',
     ];
     $ids = fn (): array => array_combine(array_keys(GameChannels::GAMES), array_map(GameChannels::channelId(...), array_keys(GameChannels::GAMES)));
 
@@ -453,7 +456,7 @@ test('the command signs a board game\'s channel only while the board game is swi
     // Both on: seven channels, each signed with exactly its id (TMNF and Blockfill stay off here).
     CheckersGame::play();
     [$events, $output] = gameChannelsDryRun();
-    expect($creates($events))->toBe(array_map(GameChannels::channelId(...), array_values(array_diff(array_keys(GameChannels::GAMES), ['tmnf', 'blockfill', 'blockli', 'blockspace', 'hyperbitcoinization', 'proof-of-pong', 'go']))))
+    expect($creates($events))->toBe(array_map(GameChannels::channelId(...), array_values(array_diff(array_keys(GameChannels::GAMES), ['tmnf', 'blockfill', 'blockli', 'blockspace', 'hyperbitcoinization', 'proof-of-pong', 'go', 'blockli-go']))))
         ->and($events)->toHaveCount(14)
         ->and(collect($events)->every(fn (array $event): bool => SignedEvent::fromInput($event)?->hasValidSignature() === true))->toBeTrue()
         ->and($output)->not->toContain('nine-mens-morris: switched off')->not->toContain('checkers: switched off');
@@ -534,11 +537,12 @@ test('every game in the registry has its chat on its page, every switch on', fun
     BlockfillOn::play();
     HyperOn::play();
     PongOn::play();
+    BlockliGoOn::play();
     config(['esports.game_chat.creator' => (new TestSigner)->pubkey, 'esports.chat.relays' => ['ws://127.0.0.1:7777']]);
     $games = array_keys(app(GameRegistry::class)->all());
 
     // Every kind of game is in the run: chess, a series game, a board game, both score games and the league's own two.
-    expect($games)->toContain('chess', 'rocket-league', 'nine-mens-morris', 'checkers', 'tmnf', 'blockfill', 'hyperbitcoinization', 'proof-of-pong');
+    expect($games)->toContain('chess', 'rocket-league', 'nine-mens-morris', 'checkers', 'tmnf', 'blockfill', 'hyperbitcoinization', 'proof-of-pong', 'blockli-go');
 
     foreach ($games as $game) {
         $page = GameNames::page($game);

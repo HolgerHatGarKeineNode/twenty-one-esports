@@ -22,6 +22,7 @@ use Illuminate\Support\Carbon;
  * @property string $mode
  * @property 'random'|'white'|'black' $color the challenger's colour
  * @property bool $rated
+ * @property string|null $variant the variant asked for in a game with variants (VariantGame), `random` for a draw; null: the game's default
  * @property string|null $message
  * @property BoardInviteStatus $status
  * @property int|null $board_game_id
@@ -32,7 +33,7 @@ use Illuminate\Support\Carbon;
  * @property-read User $challenged
  * @property-read BoardGame|null $boardGame
  */
-#[Fillable(['challenger_id', 'challenged_id', 'game', 'mode', 'color', 'rated', 'message', 'status', 'board_game_id', 'expires_at'])]
+#[Fillable(['challenger_id', 'challenged_id', 'game', 'mode', 'color', 'rated', 'variant', 'message', 'status', 'board_game_id', 'expires_at'])]
 class BoardChallenge extends Model
 {
     protected function casts(): array

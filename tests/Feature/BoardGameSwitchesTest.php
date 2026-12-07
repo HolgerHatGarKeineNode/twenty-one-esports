@@ -63,7 +63,7 @@ test('every registered game names its kind, and no board game is registered whil
 
 test('the board game slugs are reserved: nine men\'s morris is never "mill"', function () {
     expect(array_keys(config('esports.board_games.games')))->toBe(BoardGame::RESERVED_SLUGS)
-        ->and(BoardGame::RESERVED_SLUGS)->toBe(['nine-mens-morris', 'checkers', 'blockli', 'blockspace', 'go-9', 'go-13', 'go-19'])
+        ->and(BoardGame::RESERVED_SLUGS)->toBe(['nine-mens-morris', 'checkers', 'blockli', 'blockspace', 'go-9', 'go-13', 'go-19', 'blockli-go'])
         ->and(BoardGame::RESERVED_SLUGS)->not->toContain('mill')
         ->and(app(GameRegistry::class)->find('mill'))->toBeNull();
 });
@@ -220,8 +220,8 @@ test('a tournament plays only a board game with a profile: nine men\'s morris an
             expect($profile->isBoard())->toBeTrue()
                 ->and($profile->isChess())->toBeFalse()
                 ->and($profile->isSeries())->toBeFalse()
-                // Blockli plays a pairing twice with the colours swapped (plan "Blockli", P4); everything else once.
-                ->and($profile->bestOfOptions)->toBe($slug === 'blockli' && $mode !== 'correspondence' ? [2] : [1]);
+                // Blockli and Blockli Go play a pairing twice with the colours swapped (plan "Blockli", P4); everything else once.
+                ->and($profile->bestOfOptions)->toBe(in_array($slug, ['blockli', 'blockli-go'], true) && $mode !== 'correspondence' ? [2] : [1]);
         }
     }
 
