@@ -33,6 +33,9 @@ class BoardScene
 
     public const LIVE = 'live';
 
+    /** The squares a side has closed off (Blockli Go's `zone`), as the board page tints them (boardGame.js ZONE_FILL). */
+    public const ZONE_FILL = ['w' => ['#F4F4F5', 0.2], 'b' => ['#09090B', 0.5]];
+
     /** Piece colours of the board page (resources/js/boardGame.js PIECE_FILL / PIECE_STROKE). */
     public const PIECE_FILL = ['w' => '#F4F4F5', 'b' => '#09090B'];
 
@@ -42,14 +45,17 @@ class BoardScene
      * Pieces drawn as bars instead of discs, as on the board page
      * (resources/js/boardGame.js BARS): Blockli's blocks on the board span
      * two squares and the groove between them, the blocks a side has left
-     * stand short in its tray. `length` is `board` for a full block, else a
-     * multiple of the piece radius.
+     * stand short in its tray; Blockli Go's walls span one square and the
+     * groove. `length` is `board` for a full block, `pitch` for a wall, else
+     * a multiple of the piece radius.
      *
-     * @var array<string, array{horizontal: bool, length: 'board'|float}>
+     * @var array<string, array{horizontal: bool, length: 'board'|'pitch'|float}>
      */
     public const BARS = [
         'block-h' => ['horizontal' => true, 'length' => 'board'],
         'block-v' => ['horizontal' => false, 'length' => 'board'],
+        'wall-h' => ['horizontal' => true, 'length' => 'pitch'],
+        'wall-v' => ['horizontal' => false, 'length' => 'pitch'],
         'handle-h' => ['horizontal' => true, 'length' => 2.2],
         'handle-v' => ['horizontal' => false, 'length' => 2.2],
         'spare' => ['horizontal' => false, 'length' => 1.5],
@@ -171,11 +177,12 @@ class BoardScene
     /**
      * How long and thick a block is in view units, as the board page reads it
      * (boardGame.js barSize()): two cells and the groove between them long, a
-     * little thinner than the groove; null when the cells have no grooves
-     * between them (checkers), where no piece is a bar.
+     * little thinner than the groove, and a wall one cell and a groove long
+     * (`pitch`); null when the cells have no grooves between them (checkers),
+     * where no piece is a bar.
      *
      * @param  list<array{x: int, y: int, size: int}>  $cells
-     * @return array{length: float, thickness: float}|null
+     * @return array{length: float, thickness: float, pitch: float}|null
      */
     private static function barSize(array $cells): ?array
     {
@@ -187,7 +194,7 @@ class BoardScene
         $steps = array_filter(array_map(fn (array $cell): int => abs($cell['x'] - $cells[0]['x']), $cells), fn (int $dx): bool => $dx > 0);
         $pitch = $steps === [] ? null : min($steps);
 
-        return $pitch !== null && $pitch > $size ? ['length' => (float) ($pitch + $size), 'thickness' => ($pitch - $size) * 0.8] : null;
+        return $pitch !== null && $pitch > $size ? ['length' => (float) ($pitch + $size), 'thickness' => ($pitch - $size) * 0.8, 'pitch' => (float) $pitch] : null;
     }
 
     /** The name with its credit (plan "Blockli", P3): "Blockli by DerCaddy"; the plain name for a game without one. */
@@ -210,12 +217,15 @@ class BoardScene
      * The rules' view of a position scaled into a `size` x `size` square at
      * (x, y), centred when the view is not square (Blockli's 880 x 1020 with
      * its trays): lines, cells, the points as small dots, the pieces with the
-     * page's radius (a little over a third of the closest distance between
-     * two points), blocks as bars (BARS) and the points of the last move.
+     * page's radius (the view's own, else a little over a third of the
+     * closest distance between two points), blocks and walls as bars (BARS),
+     * the squares a side has closed off as tinted cells (`zones`, Blockli Go) and
+     * the points of the last move; a wall of the last move is a bar with
+     * `last` set instead.
      *
-     * @param  array{width: int, height: int, lines: list<array{0: int, 1: int, 2: int, 3: int}>, cells: list<array{x: int, y: int, size: int}>, points: list<array{id: string, x: int, y: int}>, pieces: array<string, array{side: 'w'|'b', kind: string}>, stars?: list<string>}  $view
+     * @param  array{width: int, height: int, lines: list<array{0: int, 1: int, 2: int, 3: int}>, cells: list<array{x: int, y: int, size: int}>, points: list<array{id: string, x: int, y: int}>, pieces: array<string, array{side: 'w'|'b', kind: string, zone?: bool}>, stars?: list<string>, radius?: int}  $view
      * @param  list<string>  $lastPath  point ids of the last move
-     * @return array{x: float, y: float, size: float, lines: list<array{0: float, 1: float, 2: float, 3: float}>, cells: list<array{0: float, 1: float, 2: float}>, dots: list<array{0: float, 1: float}>, pieces: list<array{x: float, y: float, side: string, king: bool}>, bars: list<array{x: float, y: float, w: float, h: float, r: float, side: string, kind: string}>, last: list<array{0: float, 1: float}>, radius: float, stroke: float, dot: float}
+     * @return array{x: float, y: float, size: float, lines: list<array{0: float, 1: float, 2: float, 3: float}>, cells: list<array{0: float, 1: float, 2: float}>, zones: list<array{x: float, y: float, size: float, side: string}>, dots: list<array{0: float, 1: float}>, pieces: list<array{x: float, y: float, side: string, king: bool}>, bars: list<array{x: float, y: float, w: float, h: float, r: float, side: string, kind: string, last: bool}>, last: list<array{0: float, 1: float}>, radius: float, stroke: float, dot: float}
      */
     public static function drawing(array $view, array $lastPath, float $x, float $y, float $size): array
     {
@@ -232,11 +242,14 @@ class BoardScene
             }
         }
 
-        $radius = (is_finite($closest) ? $closest * 0.36 : 20) * $scale;
+        $radius = (isset($view['radius']) ? (float) $view['radius'] : (is_finite($closest) ? $closest * 0.36 : 20)) * $scale;
         $byId = array_column($points, null, 'id');
         $bar = self::barSize($view['cells']);
+        $cell = (float) ($view['cells'][0]['size'] ?? 0) * $scale;
         $pieces = [];
         $bars = [];
+        $zones = [];
+        $walls = [];
 
         foreach ($view['pieces'] as $id => $piece) {
             if (! isset($byId[$id])) {
@@ -245,6 +258,15 @@ class BoardScene
 
             [$px, $py] = $at($byId[$id]['x'], $byId[$id]['y']);
             $shape = $bar === null ? null : (self::BARS[$piece['kind']] ?? null);
+
+            // A square a side has closed off (Blockli Go): its cell tinted, under a pawn standing there.
+            if ($piece['kind'] === 'zone' || ($piece['zone'] ?? false)) {
+                $zones[] = ['x' => round($px - $cell / 2, 2), 'y' => round($py - $cell / 2, 2), 'size' => round($cell, 2), 'side' => $piece['side']];
+            }
+
+            if ($piece['kind'] === 'zone') {
+                continue;
+            }
 
             if ($shape === null) {
                 // The ring only for a king (checkers): a Blockli pawn or a morris man is a plain disc. A go stone names its
@@ -259,11 +281,22 @@ class BoardScene
                 continue;
             }
 
-            $full = $shape['length'] === 'board';
-            $long = $full ? $bar['length'] * $scale : $radius * (float) $shape['length'];
+            $full = $shape['length'] === 'board' || $shape['length'] === 'pitch';
+            $long = match ($shape['length']) {
+                'board' => $bar['length'] * $scale,
+                'pitch' => $bar['pitch'] * $scale,
+                default => $radius * (float) $shape['length'],
+            };
             $thick = ($full ? $bar['thickness'] : $bar['thickness'] * 0.8) * $scale;
             [$w, $h] = $shape['horizontal'] ? [$long, $thick] : [$thick, $long];
-            $bars[] = ['x' => round($px - $w / 2, 2), 'y' => round($py - $h / 2, 2), 'w' => round($w, 2), 'h' => round($h, 2), 'r' => round($thick / 2, 2), 'side' => $piece['side'], 'kind' => $piece['kind']];
+            // The last move's wall is outlined, not lit with a disc that would spill into the squares beside it.
+            $last = $shape['length'] === 'pitch' && in_array($id, $lastPath, true);
+
+            if ($last) {
+                $walls[] = $id;
+            }
+
+            $bars[] = ['x' => round($px - $w / 2, 2), 'y' => round($py - $h / 2, 2), 'w' => round($w, 2), 'h' => round($h, 2), 'r' => round($thick / 2, 2), 'side' => $piece['side'], 'kind' => $piece['kind'], 'last' => $last];
         }
 
         return [
@@ -272,11 +305,12 @@ class BoardScene
             'size' => $size,
             'lines' => array_map(fn (array $line): array => [...$at($line[0], $line[1]), ...$at($line[2], $line[3])], $view['lines']),
             'cells' => array_map(fn (array $cell): array => [...$at($cell['x'], $cell['y']), round($cell['size'] * $scale, 2)], $view['cells']),
+            'zones' => $zones,
             // Every point of a board of lines, but only the star points of a go board.
             'dots' => array_map(fn (array $point): array => $at($point['x'], $point['y']), isset($view['stars']) ? array_values(array_filter($points, fn (array $point): bool => in_array($point['id'], $view['stars'], true))) : $points),
             'pieces' => $pieces,
             'bars' => $bars,
-            'last' => array_values(array_map(fn (string $id): array => $at($byId[$id]['x'], $byId[$id]['y']), array_filter($lastPath, fn (string $id): bool => isset($byId[$id])))),
+            'last' => array_values(array_map(fn (string $id): array => $at($byId[$id]['x'], $byId[$id]['y']), array_filter(array_unique($lastPath), fn (string $id): bool => isset($byId[$id]) && ! in_array($id, $walls, true)))),
             'radius' => round($radius, 2),
             'stroke' => round(max(1.5, $radius * 0.12), 2),
             'dot' => round(max(2, $radius * 0.14), 2),

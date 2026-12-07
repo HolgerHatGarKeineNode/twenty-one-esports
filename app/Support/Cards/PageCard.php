@@ -1294,7 +1294,9 @@ final class PageCard
      * A board game's position as its rules show it (BoardRules::view()): the
      * cells, the lines, the points without a piece and the pieces, scaled
      * into a square with the chess board's frame. A king carries an orange
-     * ring.
+     * ring. Blockli Go's walls are bars along their groove, the squares a side
+     * has closed off are tinted towards its colour, and its pawns take the
+     * view's own radius.
      */
     /**
      * A Blockspace position as the board page shows it (BlockspaceDrawing): the cells with the orange and blue stones,
@@ -1395,12 +1397,35 @@ final class PageCard
             }
         }
 
-        $radius = $unit * $scale * 0.38;
+        $radius = isset($view['radius']) ? $view['radius'] * $scale * 0.92 : $unit * $scale * 0.38;
+        $size = (float) ($view['cells'][0]['size'] ?? 0);
+        $steps = array_filter(array_map(fn (array $cell): int => abs($cell['x'] - ($view['cells'][0]['x'] ?? 0)), $view['cells']), fn (int $dx): bool => $dx > 0);
+        // One cell and one groove: a wall's length, from crossing to crossing.
+        $pitch = $steps === [] ? $size : (float) min($steps);
 
         foreach ($view['points'] as $point) {
             $cx = (int) round(($ox + $point['x'] * $scale) * $s);
             $cy = (int) round(($oy + $point['y'] * $scale) * $s);
             $piece = $view['pieces'][$point['id']] ?? null;
+
+            // A square a side has closed off (Blockli Go): its cell a shade towards that side's colour.
+            if ($piece !== null && ($piece['kind'] === 'zone' || ($piece['zone'] ?? false))) {
+                $tint = $piece['side'] === 'w' ? $this->c->mix('#62626C', '#F4F4F5', 0.3) : $this->c->mix('#62626C', '#0A0A0B', 0.45);
+                $this->c->rect($ox + ($point['x'] - $size / 2) * $scale, $oy + ($point['y'] - $size / 2) * $scale, $size * $scale + 0.5, $size * $scale + 0.5, $tint);
+
+                if ($piece['kind'] === 'zone') {
+                    continue;
+                }
+            }
+
+            // A wall (Blockli Go): a bar along its groove, in the colour of the side that built it.
+            if ($piece !== null && in_array($piece['kind'], ['wall-h', 'wall-v'], true)) {
+                $thick = max(2.0, ($pitch - $size) * 0.8);
+                [$w, $h] = $piece['kind'] === 'wall-h' ? [$pitch, $thick] : [$thick, $pitch];
+                $this->c->rect($ox + ($point['x'] - $w / 2) * $scale, $oy + ($point['y'] - $h / 2) * $scale, $w * $scale, $h * $scale, $piece['side'] === 'w' ? '#F4F4F5' : '#0A0A0B');
+
+                continue;
+            }
 
             if ($piece === null) {
                 // A board of lines marks its points (morris); a go board only its star points.
