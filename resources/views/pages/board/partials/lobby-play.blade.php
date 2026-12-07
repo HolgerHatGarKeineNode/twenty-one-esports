@@ -158,6 +158,15 @@
                     </x-chess.lobby-tile>
                 </li>
             @endif
+            @if ($slug === \App\Games\BlockliGo::SLUG && \Illuminate\Support\Facades\Route::has('board.blockli-go-practice'))
+                {{-- Blockli Go practice: seven lessons, then three bots with or without the block breaker, for guests too; nothing counts. --}}
+                <li>
+                    <x-chess.lobby-tile :label="__('Learn to play')" :action="__('Tutorial')" :href="route('board.blockli-go-practice')" data-test="play-practice">
+                        <x-slot:detail>{{ __('Learn the rules, then play three bots') }}</x-slot:detail>
+                        <x-slot:meta>{{ __('nothing counts') }}</x-slot:meta>
+                    </x-chess.lobby-tile>
+                </li>
+            @endif
             @if ($slug === \App\Games\Blockspace::SLUG && \Illuminate\Support\Facades\Route::has('board.blockspace-practice'))
                 {{-- The tutorial first: nine short lessons on the board, then the bots, for guests too; nothing counts. --}}
                 <li>

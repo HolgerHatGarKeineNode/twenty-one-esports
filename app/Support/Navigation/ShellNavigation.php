@@ -5,6 +5,7 @@ namespace App\Support\Navigation;
 use App\Enums\InviteStatus;
 use App\Enums\TournamentStatus;
 use App\Games\Blockfill;
+use App\Games\BlockliGo;
 use App\Games\Blockspace;
 use App\Games\Contracts\Game;
 use App\Games\Contracts\PlayedOnOwnCopy;
@@ -303,6 +304,7 @@ final class ShellNavigation
             // A board game's lobby and its games (plan "Mühle und Dame", P5): their own context bar, never chess's.
             $name === 'board.lobby', $name === 'board.correspondence', $name === 'board.practice' => $known($route->parameter('board')),
             $name === 'board.blockspace-practice' => $known(Blockspace::SLUG),
+            $name === 'board.blockli-go-practice' => $known(BlockliGo::SLUG),
             // Go's practice (DerCaddy, 2026-10-27): one page for all sizes, with the context bar of the smallest one on.
             $name === 'board.go-practice' => $known(Go::home()),
             $name === 'board.show' => $known($this->gameOfBoardGame($route->parameter('boardGame'))),

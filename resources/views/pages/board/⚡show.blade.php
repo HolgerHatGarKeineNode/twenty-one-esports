@@ -5,6 +5,7 @@ use App\Games\GameRegistry;
 use App\Models\BoardGame;
 use App\Models\ChatMute;
 use App\Models\User;
+use App\Support\Board\BlockliGoLabels;
 use App\Support\Board\BlockspacePractice;
 use App\Support\Board\BoardGameService;
 use App\Support\Board\BoardRuleViolation;
@@ -362,15 +363,8 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/bo
                     'keys' => __('Arrow keys move the block, R turns it, Enter sets it, Escape cancels.'),
                     'at' => __('Block at :crossing, :direction.'), 'horizontal' => __('horizontal'), 'vertical' => __('vertical'),
                     'enter' => __('Enter sets it, R turns it.')],
-                // The wall input (Blockli Go): what to tap next, and the block breaker's breaks left.
-                'walls' => ['place' => __('Tap an empty square to place a pawn.'), 'pawn' => __('Tap one of your pawns.'),
-                    'target' => __('Tap where it goes, up to two steps, or the pawn again to stay.'),
-                    'side' => __('Tap the side of its square where the block goes.'),
-                    'sideOrBreak' => __('Tap the side of its square where the block goes, or a dashed block to break it.'),
-                    'confirm' => __('Tap the block again or press Confirm.'), 'confirmPlace' => __('Tap the square again or press Confirm.'),
-                    'confirmBreak' => __('This breaks the block. Tap it again or press Confirm.'),
-                    'breakers' => __('Block breaker left: White :white · Black :black'), 'noBreaker' => __('This game is played without the block breaker.')],
-                'territory' => __('Closed off: White :white · Black :black squares'),
+                // The wall input (Blockli Go): what to tap next, the block breaker's breaks left, the squares closed off.
+                ...BlockliGoLabels::board(),
                 // Blockli: one time before the repetition draw (:count is that time).
                 'repetition' => __('The same position :count times. Once more and the game is drawn.'),
                 // The race standing (Blockli): :white and :black are `side` each, :lead is `lead` or `level`; the forms are for 1 and more.
