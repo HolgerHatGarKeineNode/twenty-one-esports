@@ -2,6 +2,7 @@
 
 use App\Games\AgeOfEmpires2;
 use App\Games\Blockli;
+use App\Games\BlockliGo;
 use App\Games\Blockspace;
 use App\Games\Checkers;
 use App\Games\Chess;
@@ -228,11 +229,12 @@ return [
     | Revamp (user 2026-10-10, rule R19): the browser games lead, Proof of Pong
     | second so the coloured covers start on top, then the own-copy games
     | (App\Games\Contracts\PlayedOnOwnCopy) in this order. Go (DerCaddy,
-    | 2026-10-27) is a browser game: its three sizes after Checkers.
+    | 2026-10-27) is a browser game: its three sizes after Checkers. Blockli
+    | Go (DerCaddy, 2026-12-07) right after Blockli, the game it is named after.
     */
     'game_order' => [
         'first' => [
-            'hyperbitcoinization', 'proof-of-pong', 'chess', 'blockfill', 'blockli', 'blockspace', 'nine-mens-morris', 'checkers',
+            'hyperbitcoinization', 'proof-of-pong', 'chess', 'blockfill', 'blockli', 'blockli-go', 'blockspace', 'nine-mens-morris', 'checkers',
             'go-9', 'go-13', 'go-19',
             'rocket-league', 'ea-sports-fc-27', 'ea-sports-fc-26', 'age-of-empires-2', 'tmnf',
         ],
@@ -312,6 +314,12 @@ return [
             'go-9' => ['enabled' => (bool) env('ESPORTS_BOARD_GAME_GO_9', env('ESPORTS_BOARD_GAME_GO', false)), 'class' => Go9::class],
             'go-13' => ['enabled' => (bool) env('ESPORTS_BOARD_GAME_GO_13', env('ESPORTS_BOARD_GAME_GO', false)), 'class' => Go13::class],
             'go-19' => ['enabled' => (bool) env('ESPORTS_BOARD_GAME_GO_19', env('ESPORTS_BOARD_GAME_GO', false)), 'class' => Go19::class],
+            // Blockli Go (DerCaddy, 2026-12-07): blocks and territory on 7 x 7. `variant` is how a game starts where
+            // nobody chose (the lobby's queue, a tournament, a team match, a link): `random` draws with or without the
+            // block breaker for each game, `breaker` or `plain` fixes it. A challenge or an invite chooses for itself.
+            'blockli-go' => ['enabled' => (bool) env('ESPORTS_BOARD_GAME_BLOCKLI_GO', false), 'class' => BlockliGo::class,
+                'variant' => env('ESPORTS_BOARD_GAME_BLOCKLI_GO_VARIANT', 'random'),
+                'credit' => env('ESPORTS_BOARD_GAME_BLOCKLI_GO_CREDIT'), 'credit_url' => env('ESPORTS_BOARD_GAME_BLOCKLI_GO_CREDIT_URL')],
         ],
     ],
 

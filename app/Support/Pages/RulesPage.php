@@ -5,7 +5,9 @@ namespace App\Support\Pages;
 use App\Enums\TournamentFormat;
 use App\Games\Blockfill;
 use App\Games\Blockli;
+use App\Games\BlockliGo;
 use App\Games\Blockspace;
+use App\Games\BoardGame;
 use App\Games\GameMode;
 use App\Games\GameRegistry;
 use App\Games\Go;
@@ -18,6 +20,7 @@ use App\Games\ProofOfPong;
 use App\Games\TrackmaniaNationsForever;
 use App\Models\Tournament;
 use App\Support\Badges\BadgeCopy;
+use App\Support\Board\BlockliGoRules;
 use App\Support\Board\BlockliRules;
 use App\Support\Board\BlockspaceRules;
 use App\Support\Board\CheckersRules;
@@ -90,6 +93,7 @@ final class RulesPage
             ...self::nineMensMorris(),
             ...self::checkers(),
             ...self::blockli(),
+            ...self::blockliGo(),
             ...self::blockspace(),
             ...self::go(),
             self::tournaments(),
@@ -335,6 +339,8 @@ final class RulesPage
         $lock = ChessTeamMatches::lockMinutes();
         $teamModes = app(GameRegistry::class)->teamMatchModes();
         $blockli = in_array('rapid', $teamModes[Blockli::SLUG] ?? [], true);
+        // Blockli Go (2026-12-07) as Blockli: White moves first, one rapid lineup.
+        $blockliGo = in_array('rapid', $teamModes[BlockliGo::SLUG] ?? [], true);
         // Go (NIP rev. 9.28): a size switched on plays them in rapid, each size with its own lineup and ladder.
         $mode = ['mode' => ChessModes::label('rapid')];
         // Go 19 x 19 rapid runs 15+10, so with Go the lead says "rapid" and the Go sentence names every size's clock.
@@ -347,6 +353,11 @@ final class RulesPage
             'id' => 'clan-team-match',
             'title' => __('Clan team match'),
             'lead' => match (true) {
+                // With Blockli Go every game that plays them is listed: chess, Blockli, Blockli Go, Go.
+                $blockliGo => __('Two clans play :games on 2 or 3 boards at the same time, all in :mode. The board points decide the team match.', [
+                    'games' => self::orList([__('chess'), ...($blockli ? [GameNames::game(Blockli::SLUG)] : []), GameNames::game(BlockliGo::SLUG), ...($go ? ['Go'] : [])]),
+                    ...($go ? $goMode : $mode),
+                ]),
                 $blockli && $go => __('Two clans play chess, Blockli or Go on 2 or 3 boards at the same time, all in :mode. The board points decide the team match.', $goMode),
                 $go => __('Two clans play chess or Go on 2 or 3 boards at the same time, all in :mode. The board points decide the team match.', $goMode),
                 $blockli => __('Two clans play chess or Blockli on 2 or 3 boards at the same time, all in :mode. The board points decide the team match.', $mode),
@@ -371,6 +382,7 @@ final class RulesPage
                 __('Two clans play one rated team match per :time. Friendlies are not limited.', ['time' => self::minutes((int) config('esports.team_matches.rated_pair_days', 7) * 1440)]),
                 __('From the lock until the end the named players cannot start any other game.'),
                 ...($blockli ? [__('Blockli team matches follow the same rules with a Blockli rapid lineup: the boards are ordered by Blockli rapid Elo, the challenging clan has the first move on boards 1 and 3, and in a rated team match every board is a rated solo game on the Blockli rapid ladder.')] : []),
+                ...($blockliGo ? [__('Blockli Go team matches follow the same rules with a Blockli Go rapid lineup: the boards are ordered by Blockli Go rapid Elo, the challenging clan has the first move on boards 1 and 3, and in a rated team match every board is a rated solo game on the Blockli Go rapid ladder. Whether a board has the block breaker follows the league\'s default.')] : []),
                 ...($go ? [__('Go team matches follow the same rules with one rapid lineup per board size, each board on that size\'s rapid clock (:clocks): the boards are ordered by that size\'s rapid Elo, the challenging clan has the first move, Black, on boards 1 and 3, and in a rated team match every board is a rated solo game on that size\'s rapid ladder.', ['clocks' => $goClocks])] : []),
             ],
             'links' => [[__('Clans'), route('clans.index')], [__('Matches'), route('matches.index', ['game' => 'team'])]],
@@ -585,6 +597,72 @@ final class RulesPage
                 self::correspondence(),
             ],
         ]];
+    }
+
+    /**
+     * Blockli Go, blocks and territory on 7 x 7 (2026-12-07), only while it is switched on: the rules of
+     * BlockliGoRules, its numbers read from there; whether a game has the block breaker from the config's default.
+     *
+     * @return list<Section>
+     */
+    private static function blockliGo(): array
+    {
+        if (app(GameRegistry::class)->find(BlockliGo::SLUG) === null) {
+            return [];
+        }
+
+        return [[
+            'id' => BlockliGo::SLUG,
+            'title' => GameNames::game(BlockliGo::SLUG),
+            'game' => BlockliGo::SLUG,
+            'lead' => __('Blocks and territory on 7 × 7: move a pawn, set a block beside it, and close off more squares than the other side.'),
+            'facts' => [
+                [__('Time control'), implode(', ', [__('Blitz 5+3'), __('Rapid 10+5'), __('1 move a day')])],
+                [__('Block breaker'), self::variantRule(BlockliGo::SLUG)],
+                [__('First move'), self::seconds((int) config('esports.board_games.first_move_seconds'))],
+            ],
+            'items' => [
+                __('Each side has :pawns pawns. White starts with pawns on b2 and f6, Black on f2 and b6. Then the sides take turns placing their other two pawns on any empty square, White first.', ['pawns' => BlockliGoRules::PAWNS]),
+                __('Then each move is one pawn and one block: move one of your pawns up to :steps steps up, down, left or right, or leave it where it is. It may turn after the first step, but never moves onto or over a pawn or through a block.', ['steps' => BlockliGoRules::STEPS]),
+                __('After moving, set a block on one side of the square your pawn stands on: a side without a block that is not the edge of the board.'),
+                __('With the block breaker each side may once in the game break a block instead of setting one: a block on a side of the square its pawn stands on after moving, its own or the other side\'s. Without it every block stays. The board shows whether the game has the block breaker and the breaks each side has left.'),
+                __('An area is a group of squares connected without crossing a block. The game ends as soon as no area holds pawns of both sides.'),
+                __('Each side scores the squares of the areas that hold only its pawns; an area without pawns scores for nobody. More squares win. With equal squares the larger single area wins; if that is equal too, the game is drawn. A draw by agreement ends a game too.'),
+                __('Tap a pawn, tap where it goes (tap it again to stay), then tap the side of that square for the block, and confirm. Tap a side with a block to break it. Squares you have closed off are tinted in your colour.'),
+                __('Squares are named as in chess, a1 in White\'s bottom left corner. A move reads c3-c5←: the pawn from c3 to c5, the block on c5\'s left side as White sees the board; c3↑ keeps the pawn on c3 and blocks its upper side; c3-c5×← breaks the block there.'),
+                ...self::takeBack(),
+                self::correspondence(),
+                __('Every game ends: every move but at most two breaks sets a block, and there are only :slots places for blocks.', ['slots' => BlockliGoRules::SLOTS]),
+            ],
+        ]];
+    }
+
+    /**
+     * "a, b or c": names joined as a sentence lists them, in the page's language.
+     *
+     * @param  list<string>  $names
+     */
+    private static function orList(array $names): string
+    {
+        return count($names) < 2 ? implode('', $names) : implode(', ', array_slice($names, 0, -1)).' '.__('or').' '.$names[count($names) - 1];
+    }
+
+    /**
+     * Whether a game of a game with variants (Blockli Go's block breaker) has its variant: a challenge, a search and an
+     * invite choose for themselves (VariantChoice: a search pairs only choices that meet), a tournament's organizer for
+     * all its games (a draw once per pairing), and where nobody chooses the league's default (BoardGame::defaultVariant()).
+     */
+    private static function variantRule(string $slug): string
+    {
+        $game = app(GameRegistry::class)->find($slug);
+
+        return __('A challenge, a search or an invite chooses with, without or a draw; a search pairs only with one that chooses the same or a draw. A tournament\'s organizer chooses for all its games, a draw once per pairing. Where nobody chooses (team matches, invite links): :default.', [
+            'default' => match ($game instanceof BoardGame ? $game->defaultVariant() : null) {
+                'breaker' => __('with it'),
+                'plain' => __('without it'),
+                default => __('drawn for each game'),
+            },
+        ]);
     }
 
     /**

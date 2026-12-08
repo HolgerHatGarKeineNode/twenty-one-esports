@@ -137,6 +137,8 @@
 @else
 <rect x="{{ $dr['x'] }}" y="{{ $dr['y'] }}" width="{{ $dr['size'] }}" height="{{ $dr['size'] }}" fill="#1C1C20"/>
 @foreach ($dr['cells'] as [$cx, $cy, $cs])<rect x="{{ $cx }}" y="{{ $cy }}" width="{{ $cs }}" height="{{ $cs }}" fill="#3F3F46"/>@endforeach
+{{-- Blockli Go: the squares each side has closed off, tinted in its colour. --}}
+@foreach ($dr['zones'] ?? [] as $zone)<rect data-zone="{{ $zone['side'] }}" x="{{ $zone['x'] }}" y="{{ $zone['y'] }}" width="{{ $zone['size'] }}" height="{{ $zone['size'] }}" fill="{{ BS::ZONE_FILL[$zone['side']][0] ?? '#F4F4F5' }}" fill-opacity="{{ BS::ZONE_FILL[$zone['side']][1] ?? 0.2 }}"/>@endforeach
 @foreach ($dr['lines'] as [$x1, $y1, $x2, $y2])<line x1="{{ $x1 }}" y1="{{ $y1 }}" x2="{{ $x2 }}" y2="{{ $y2 }}" stroke="#71717A" stroke-width="{{ $dr['stroke'] }}" stroke-linecap="round"/>@endforeach
 @foreach ($dr['last'] as [$lx, $ly])<circle cx="{{ $lx }}" cy="{{ $ly }}" r="{{ round($dr['radius'] * 1.12, 2) }}" fill="#F7931A" fill-opacity="0.3"/>@endforeach
 @if ($dr['lines'] !== [])
@@ -146,9 +148,9 @@
 <circle data-piece="{{ $pc['side'] }}{{ $pc['king'] ? 'k' : '' }}" cx="{{ $pc['x'] }}" cy="{{ $pc['y'] }}" r="{{ round($dr['radius'] * 0.92, 2) }}" fill="{{ BS::PIECE_FILL[$pc['side']] ?? '#F4F4F5' }}" stroke="{{ BS::PIECE_STROKE[$pc['side']] ?? '#A1A1AA' }}" stroke-width="{{ round(max(1.5, $dr['radius'] * 0.08), 2) }}"/>
 @if ($pc['king'])<circle cx="{{ $pc['x'] }}" cy="{{ $pc['y'] }}" r="{{ round($dr['radius'] * 0.45, 2) }}" fill="none" stroke="#F7931A" stroke-width="{{ round(max(1.5, $dr['radius'] * 0.1), 2) }}"/>@endif
 @endforeach
-{{-- Blockli: blocks as bars on the board, and in each side's tray the blocks it has left. --}}
+{{-- Blockli: blocks as bars on the board, and in each side's tray the blocks it has left. Blockli Go: its walls, the last one outlined in orange. --}}
 @foreach ($dr['bars'] as $bar)
-<rect data-bar="{{ $bar['side'] }}:{{ $bar['kind'] }}" x="{{ $bar['x'] }}" y="{{ $bar['y'] }}" width="{{ $bar['w'] }}" height="{{ $bar['h'] }}" rx="{{ $bar['r'] }}" fill="{{ BS::PIECE_FILL[$bar['side']] ?? '#F4F4F5' }}" stroke="{{ BS::PIECE_STROKE[$bar['side']] ?? '#A1A1AA' }}" stroke-width="{{ round(max(1, $bar['r'] * 0.24), 2) }}"/>
+<rect data-bar="{{ $bar['side'] }}:{{ $bar['kind'] }}" x="{{ $bar['x'] }}" y="{{ $bar['y'] }}" width="{{ $bar['w'] }}" height="{{ $bar['h'] }}" rx="{{ $bar['r'] }}" fill="{{ BS::PIECE_FILL[$bar['side']] ?? '#F4F4F5' }}" stroke="{{ ($bar['last'] ?? false) ? '#F7931A' : (BS::PIECE_STROKE[$bar['side']] ?? '#A1A1AA') }}" stroke-width="{{ round(($bar['last'] ?? false) ? max(2, $bar['r'] * 0.6) : max(1, $bar['r'] * 0.24), 2) }}"/>
 @endforeach
 @endif
 @endif

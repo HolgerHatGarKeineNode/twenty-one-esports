@@ -198,6 +198,12 @@ revision 9.28, and only while the league runs that size. Go rapid keeps its ladd
 attestations; blitz and correspondence Go get no team match (a `2150` with `boards` on their ladders is refused, rule
 11). No chess, Blockli, other board game, Rocket League, EA Sports FC or Age of Empires II rule, ladder or event changes.
 
+The rules marked "rev. 9.31" are a draft: they add Blockli Go (`blockli-go`), a board game of revision 9.13 in every
+respect, with one game channel, `blockli-go` (Blockli Go), on the terms of revision 9.3, and give Blockli Go rapid the
+clan team matches of revision 9.25 on the same terms. They apply only while the league runs Blockli Go, to every
+Blockli Go game, tournament and team match that starts after the league adopts revision 9.31. No other game's rule,
+ladder or event changes.
+
 The rules marked "rev. 9.24" are a draft: they add Hyperbitcoinization, which no league runs yet (its switch is off). It
 has no ladder event and no block (a block only by rev. 9.26 and a season's `weight`), so no existing ladder,
 attestation, block, consensus rule or season parameter
@@ -228,6 +234,28 @@ revision 9.30 MUST reject a chain whose genesis or change carries a `moves` tag 
 (`["moves", "<game>", "<n>"]`) or a `subtree` tag with two values after the tag name (`["subtree", "<percent>",
 "<pair limit>"]`), rather than read the first `moves` row alone or drop the pair limit. Counted the same way, the
 older forms `["moves", "<n>"]` and `["subtree", "<percent>"]` carry one value and stay valid.
+
+### Changelog of revision 9.31 (2026-12-07, draft)
+
+A new board game, Blockli Go: blocks and territory on 7 x 7, the league's own game, named after Blockli (its blocks)
+and Go (its territory). No new kind and no new tag; checked against the app's tests, not on a public relay, and without
+printed examples.
+
+- **Game registry** ([Game registry](#game-registry)): `blockli-go` with the modes `blitz` (`300+3`), `rapid`
+  (`600+5`, `boards` 2 or 3) and `correspondence` (`1/86400`), rated per player as every board game, draws allowed. A
+  tournament pairing plays two games with the colours swapped, as Blockli.
+- **Game channel** `blockli-go`, named `Blockli Go` ([Game channels](#game-channels-rev-93)).
+- **Team matches** ([Blockli Go team matches](#blockli-go-team-matches-rev-931)): as Blockli's, with `blockli-go` for
+  `blockli`.
+- **The block breaker is league data.** A game is played with or without it, a variant: a correspondence challenge,
+  a live search and a live invite choose one or a draw (a search pairs only with a search whose choice meets its own:
+  the same, or a draw on either side), a tournament's organizer chooses for all its games (a draw once per pairing,
+  so both games of a pairing and its decider are played the same), and a team match or an invite link takes the
+  league's default, which may be a draw per game. The variant is part of the position on the league server, as every
+  board game's moves are; no event names it (the tournament's `31923` neither), and it changes nothing the protocol
+  counts.
+- **Not in the chain draft's defaults yet.** Blockli Go has no `weight` until a season's genesis or a parameter change
+  gives it one; until then its games are rated but mine nothing.
 
 ### Changelog of revision 9.30 (2026-12-06)
 
@@ -1568,6 +1596,13 @@ readings:
 - **Sides.** The side that moves first is Black. The challenger side has Black on odd boards and White on even boards;
   each board is an ordinary Go game of its size, komi included.
 - **Clocks.** Each board runs on its size's rapid time control: `600+5` on 9 x 9 and 13 x 13, `900+10` on 19 x 19.
+
+### Blockli Go team matches (rev. 9.31)
+
+A clan team match in Blockli Go is played in `rapid` only, on 2 or 3 boards at once, between two Blockli Go lineups
+(`<clan>/blockli-go/rapid`), by [Blockli team matches](#blockli-team-matches-rev-925) word for word, with `blockli-go`
+for `blockli`. White, the side that places and moves first, is the challenger side on odd boards. Whether a board is
+played with the block breaker is the league's default; neither the challenge nor the answer names it.
 
 ### Board games (rev. 9.12)
 

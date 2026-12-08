@@ -5,6 +5,7 @@ namespace App\Support\Tournaments;
 use App\Enums\TournamentFormat;
 use App\Enums\TournamentResultsMode;
 use App\Enums\TournamentStatus;
+use App\Games\BoardGame;
 use App\Games\GameRegistry;
 use App\Games\Hyperbitcoinization;
 use App\Models\Lineup;
@@ -95,7 +96,7 @@ final class TournamentEditor
     public function __construct(private TournamentPublisher $publisher, private TournamentModeration $moderation) {}
 
     /**
-     * @param  array{name?: string, description?: string|null, draw_decider?: string|null, checkin_minutes?: int|null, noshow_minutes?: int|null, report_hours?: int|null, response_minutes?: int|null, night_pause?: bool|null, night_pause_until?: string|null, night_pause_resume?: string|null, starts_at?: CarbonImmutable, signup_closes_at?: CarbonImmutable, capacity?: int, results_mode?: TournamentResultsMode, director_ids?: list<int>, game?: string, mode?: string, format?: TournamentFormat, options?: array<string, mixed>, time_window?: int, on_site?: bool, stations?: int|null, times?: array<string, float>|null, start_options?: list<string>|null, start_vote_until?: CarbonImmutable|null}  $changes
+     * @param  array{name?: string, description?: string|null, draw_decider?: string|null, board_variant?: string|null, checkin_minutes?: int|null, noshow_minutes?: int|null, report_hours?: int|null, response_minutes?: int|null, night_pause?: bool|null, night_pause_until?: string|null, night_pause_resume?: string|null, starts_at?: CarbonImmutable, signup_closes_at?: CarbonImmutable, capacity?: int, results_mode?: TournamentResultsMode, director_ids?: list<int>, game?: string, mode?: string, format?: TournamentFormat, options?: array<string, mixed>, time_window?: int, on_site?: bool, stations?: int|null, times?: array<string, float>|null, start_options?: list<string>|null, start_vote_until?: CarbonImmutable|null}  $changes
      * @return list<string> the fields that changed
      *
      * @throws TournamentRuleViolation
@@ -350,6 +351,21 @@ final class TournamentEditor
             if ($value !== null && ! in_array($value, [Tournament::DRAW_DECIDER_STANDING, Tournament::DRAW_DECIDER_REPLAY], true)
                 || $value === Tournament::DRAW_DECIDER_STANDING && ! TournamentRunner::canDecideByStanding($game)) {
                 throw new TournamentRuleViolation('draw_decider', __('Only a Blockli tournament can settle a drawn decider by the race standing.'));
+            }
+        }
+
+        // The block breaker of a Blockli Go tournament (VariantGame) too: part of the rules players sign up under.
+        if (isset($diff['board_variant'])) {
+            if ($tournament->status !== TournamentStatus::Draft && ! $tournament->isSignupOpen()) {
+                throw new TournamentRuleViolation('board_variant_frozen', __('Whether the games have the block breaker is part of the rules players signed up under; it cannot change after sign-up closed.'));
+            }
+
+            $value = $changes['board_variant'];
+            $definition = app(GameRegistry::class)->find($changes['game'] ?? $tournament->game);
+            $variants = $definition instanceof BoardGame ? $definition->variants() : [];
+
+            if ($value !== null && ($variants === [] || $value !== BoardGame::RANDOM_VARIANT && ! array_key_exists($value, $variants))) {
+                throw new TournamentRuleViolation('board_variant', __('Only a Blockli Go tournament chooses the block breaker: with, without or a draw.'));
             }
         }
 

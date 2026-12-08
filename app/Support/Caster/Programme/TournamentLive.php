@@ -222,6 +222,10 @@ final class TournamentLive
             $lines[] = 'Blockli ist digitales Quoridor: die eigene Figur als Erster auf die andere Seite bringen und dem Gegner Mauern in den Weg stellen, ohne ihn ganz einzusperren. Fernpartie heißt: bis zu 24 Stunden pro Zug, jeder spielt seine Gruppenpartien gleichzeitig.';
         }
 
+        if ($tournament->game === 'blockli-go') {
+            $lines[] = 'Blockli Go ist ein Gebietsspiel auf 7 mal 7 Feldern: jede Seite hat vier Figuren, zieht eine davon bis zu zwei Felder weit und setzt danach einen Block an ihr Feld. Wer am Ende mehr Felder für sich allein abgeriegelt hat, gewinnt. Jede Paarung spielt zweimal mit getauschten Farben.';
+        }
+
         $lines[] = '';
         $lines[] = 'Spieler ('.$participants->count().'), mit Gruppe und eigener Nostr-Bio:';
 

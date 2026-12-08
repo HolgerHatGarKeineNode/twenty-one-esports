@@ -74,8 +74,14 @@ final readonly class GameProfile
             'blockli/blitz' => new self("{$game}/{$mode}", $game, $mode, 'min', 14, 0, 3, 2, 2, [2], false, 'game', overhead: 3),
             // Blockli rapid 10+5 (user, 2026-10-11), planned as rapid chess, two games a slot.
             'blockli/rapid' => new self("{$game}/{$mode}", $game, $mode, 'min', 27, 0, 3, 2, 2, [2], false, 'game', overhead: 3),
+            // Blockli Go (2026-12-07) as Blockli: each pairing twice with the colours swapped, the first move may be worth
+            // something (White places first and moves first). A game is at most 90 plies (4 placements, 84 blocks, 2 breaks),
+            // 40 to 56 in 2,000 random games (median 48; people likely play longer): with 45 moves a side at worst, blitz
+            // 2 x (5 min + 45 x 3 s) ≈ 14.5 min and rapid 2 x (10 min + 45 x 5 s) ≈ 27.5 min, planned as Blockli's.
+            'blockli-go/blitz' => new self("{$game}/{$mode}", $game, $mode, 'min', 14, 0, 3, 2, 2, [2], false, 'game', overhead: 3),
+            'blockli-go/rapid' => new self("{$game}/{$mode}", $game, $mode, 'min', 27, 0, 3, 2, 2, [2], false, 'game', overhead: 3),
             // Their correspondence mode (P8): one game per match, planned as daily chess.
-            'nine-mens-morris/correspondence', 'checkers/correspondence', 'blockli/correspondence', 'blockspace/correspondence' => new self("{$game}/{$mode}", $game, $mode, 'day', 30, 0, 1, 1, 1, [1], true, 'game'),
+            'nine-mens-morris/correspondence', 'checkers/correspondence', 'blockli/correspondence', 'blockli-go/correspondence', 'blockspace/correspondence' => new self("{$game}/{$mode}", $game, $mode, 'day', 30, 0, 1, 1, 1, [1], true, 'game'),
             // Go (DerCaddy, 2026-10-27): one game per pairing, the komi makes up for the first move. Unmeasured, from the
             // clock and the usual length of a game (9 x 9 about 60 plies, 13 x 13 about 150, 19 x 19 about 250): 9 x 9
             // blitz and rapid as Blockli's, 13 x 13 rapid 2 x (10 min + 75 x 5 s) ≈ 33 min, 19 x 19 rapid 15+10

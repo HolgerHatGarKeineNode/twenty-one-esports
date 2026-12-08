@@ -726,6 +726,18 @@ new #[Layout('layouts::app', ['section' => 'tournaments', 'realtime' => true, 's
                 : [['award', __('Pairings'), $final, 'pairings']]);
         }
 
+        // A Blockli Go tournament (VariantGame): with or without the block breaker, or drawn per pairing; the stored choice,
+        // else the league's default.
+        $variantGame = app(\App\Games\GameRegistry::class)->find((string) $tournament->game);
+        $boardVariants = $variantGame instanceof \App\Games\BoardGame ? $variantGame->variants() : [];
+
+        if ($boardVariants !== []) {
+            $boardVariant = $tournament->board_variant ?? $variantGame->defaultVariant();
+            array_splice($chips, 1, 0, [['blockli-go', __('Block breaker'), $boardVariant === \App\Games\BoardGame::RANDOM_VARIANT
+                ? __('drawn per pairing: both games of a pairing are played the same way')
+                : __($boardVariants[$boardVariant] ?? (string) $boardVariant), 'block-breaker']]);
+        }
+
         $proof = array_values(array_filter([
             $tournament->naddr() ? ['naddr', $tournament->naddr()] : null,
             $tournament->event ? [__('Calendar event'), $tournament->event->event_id] : null,

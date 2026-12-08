@@ -79,6 +79,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $night_pause_until "HH:MM" (league zone) the night pause starts; null = the league default
  * @property string|null $night_pause_resume "HH:MM" (league zone) play goes on; null = the league default
  * @property string|null $draw_decider a drawn two-leg decider: `standing` (the race standing decides) or `replay`; null = `replay`
+ * @property string|null $board_variant the variant its games of a game with variants play (Blockli Go's block breaker): one of them, or `random` drawn per pairing; null = the game's default
  * @property int|null $prize_target_sats the organizer's goal for the pool (P9); shown, never paid from by itself
  * @property list<int>|null $prize_split percent per place, null = {@see self::DEFAULT_SPLIT}
  * @property Carbon|null $pool_opened_at the pot is open since then (set at publish)
@@ -120,7 +121,7 @@ use Illuminate\Support\Carbon;
  */
 #[Fillable(['name', 'description', 'game', 'mode', 'format', 'options', 'capacity', 'starts_at', 'time_window', 'on_site', 'stations', 'times', 'results_mode', 'status', 'seed', 'created_by_id',
     'slug', 'signup_closes_at', 'published_at', 'event_id', 'draw_height', 'draw_hash', 'draw_event_id', 'draw_committed_at', 'ladder_address',
-    'checkin_minutes', 'noshow_minutes', 'report_hours', 'response_minutes', 'night_pause', 'night_pause_until', 'night_pause_resume', 'draw_decider',
+    'checkin_minutes', 'noshow_minutes', 'report_hours', 'response_minutes', 'night_pause', 'night_pause_until', 'night_pause_resume', 'draw_decider', 'board_variant',
     'prize_target_sats', 'prize_split', 'pool_opened_at', 'pool_closed_at', 'payouts_approved_at', 'payouts_approved_by_id',
     'pot_source', 'pot_nwc_uri', 'pot_lud16', 'pot_balance_sats', 'pot_balance_at', 'pot_balance_error', 'paused_at',
     'prize_mode', 'prize_fixed', 'pot_can_receive',

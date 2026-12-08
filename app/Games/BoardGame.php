@@ -4,6 +4,8 @@ namespace App\Games;
 
 use App\Games\Contracts\Game;
 use App\Support\Board\BoardRules;
+use App\Support\Board\VariantGame;
+use InvalidArgumentException;
 
 /**
  * A board game other than chess, played move by move on our server (plan
@@ -21,7 +23,10 @@ abstract class BoardGame implements Game
      * `nine-mens-morris`, never `mill` (resources/js/millAuth.js is the
      * nostr-mill login; a game named "mill" would mix up search and names).
      */
-    public const RESERVED_SLUGS = ['nine-mens-morris', 'checkers', 'blockli', 'blockspace', 'go-9', 'go-13', 'go-19'];
+    public const RESERVED_SLUGS = ['nine-mens-morris', 'checkers', 'blockli', 'blockspace', 'go-9', 'go-13', 'go-19', 'blockli-go'];
+
+    /** The variant choice that leaves it to chance: one of the game's variants is drawn when the game starts. */
+    public const RANDOM_VARIANT = 'random';
 
     final public function kind(): GameKind
     {
@@ -85,6 +90,62 @@ abstract class BoardGame implements Game
     public function playsTwoLegs(): bool
     {
         return false;
+    }
+
+    /**
+     * The variants of a game whose rules have them (VariantGame, Blockli Go's block breaker), by key with their
+     * English label; none for every other game.
+     *
+     * @return array<string, string>
+     */
+    public function variants(): array
+    {
+        $rules = $this->rules();
+
+        return $rules instanceof VariantGame ? $rules->variants() : [];
+    }
+
+    /**
+     * The variant a new game starts in when nobody chose one (a queue, a tournament, a team match, a link): the
+     * config entry's `variant`, one of variants() or `random` (the default) for a draw per game. Null for a game
+     * without variants; an unknown value counts as `random`, so a typo in the config never stops a game.
+     */
+    public function defaultVariant(): ?string
+    {
+        $variants = $this->variants();
+
+        if ($variants === []) {
+            return null;
+        }
+
+        $configured = (string) config('esports.board_games.games.'.$this->slug().'.variant', self::RANDOM_VARIANT);
+
+        return array_key_exists($configured, $variants) ? $configured : self::RANDOM_VARIANT;
+    }
+
+    /**
+     * The variant a new game starts in: the one chosen (a challenge's), else defaultVariant(); `random` draws one of
+     * the variants, each as likely. Null for a game without variants, whatever was chosen.
+     *
+     * @throws InvalidArgumentException for a choice that is neither `random` nor one of the game's variants
+     */
+    public function pickVariant(?string $choice = null): ?string
+    {
+        $variants = $this->variants();
+
+        if ($variants === []) {
+            return null;
+        }
+
+        $choice ??= $this->defaultVariant();
+
+        if ($choice === self::RANDOM_VARIANT) {
+            $keys = array_keys($variants);
+
+            return $keys[random_int(0, count($keys) - 1)];
+        }
+
+        return array_key_exists((string) $choice, $variants) ? (string) $choice : throw new InvalidArgumentException("{$this->slug()} has no variant {$choice}.");
     }
 
     /**

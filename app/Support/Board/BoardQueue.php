@@ -41,6 +41,11 @@ use Illuminate\Support\Facades\DB;
  * of the same game and mode, by the rated rating of that game, and only when
  * the trust gate passes for the two (both Trusted, listing each other); the
  * gate is pinned with the game. Rated and casual searches never pair.
+ *
+ * Variants (Blockli Go's block breaker): a search asks for one variant or
+ * `random`, and pairs only with a search whose choice meets it
+ * (VariantChoice): `random` with anything, a variant with itself. The game
+ * starts in the variant asked for, or in a draw when both said `random`.
  */
 final class BoardQueue
 {
@@ -53,17 +58,20 @@ final class BoardQueue
     ) {}
 
     /**
-     * Join (or stay in) the queue of this board game and try to pair at once.
+     * Join (or stay in) the queue of this board game and try to pair at once. `variant`: in a game with variants the
+     * one asked for or `random` (null: the game's default); ignored for a game without.
      *
-     * @throws BoardRuleViolation for a board game that is not switched on, or a player already in a live game
+     * @throws BoardRuleViolation for a board game that is not switched on, a variant it does not have, or a player already in a live game
      */
-    public function join(User $user, string $slug, string $mode = 'blitz', bool $rated = false): ?BoardGame
+    public function join(User $user, string $slug, string $mode = 'blitz', bool $rated = false, ?string $variant = null): ?BoardGame
     {
         $definition = $this->registry->find($slug);
 
         if (! $definition instanceof BoardGameDefinition || $definition->mode($mode) === null) {
             throw new BoardRuleViolation('unknown_game');
         }
+
+        $variant = VariantChoice::of($definition, $variant);
 
         self::assertFree($this->games, $user);
 
@@ -87,19 +95,25 @@ final class BoardQueue
         $this->invites->withdrawOutgoing($user);
 
         // An open invite is casual: it pairs a casual search only.
-        $invited = $rated ? null : $this->fromOpenInvite($user, $slug, $mode);
+        $invited = $rated ? null : $this->fromOpenInvite($user, $slug, $mode, $variant);
 
         if ($invited !== null) {
             return $invited;
         }
 
-        BoardQueueEntry::query()->firstOrCreate(['user_id' => $user->id], [
+        $entry = BoardQueueEntry::query()->firstOrCreate(['user_id' => $user->id], [
             'game' => $slug,
             'mode' => $mode,
             'rated' => $rated,
+            'variant' => $variant,
             'rating' => Ratings::forUsers([$user->id], $slug, $mode, Ratings::pool($rated))[$user->id]['rating'],
             'joined_at' => now(),
         ]);
+
+        // Searching again with another variant keeps the place in the queue and asks for the new one.
+        if (! $entry->wasRecentlyCreated && $entry->variant !== $variant) {
+            $entry->forceFill(['variant' => $variant])->save();
+        }
 
         return $this->pair($user);
     }
@@ -123,15 +137,19 @@ final class BoardQueue
     }
 
     /**
-     * The newest open invite for this board game and mode, accepted as a
-     * found match. An inviter who plays by now makes the accept fail, and
-     * the next one is tried.
+     * The newest open invite for this board game and mode whose variant
+     * meets the search's, accepted as a found match. An inviter who plays by
+     * now makes the accept fail, and the next one is tried.
      */
-    private function fromOpenInvite(User $user, string $slug, string $mode): ?BoardGame
+    private function fromOpenInvite(User $user, string $slug, string $mode, ?string $variant): ?BoardGame
     {
         foreach ($this->invites->incoming($user)->where('game', $slug)->where('mode', $mode)->whereNull('tournament_match_id') as $invite) {
+            if (! VariantChoice::meets($invite->variant, $variant)) {
+                continue;
+            }
+
             try {
-                return $this->invites->accept($invite, $user);
+                return $this->invites->accept($invite, $user, $variant);
             } catch (BoardRuleViolation) {
                 continue;
             }
@@ -185,8 +203,8 @@ final class BoardQueue
 
     /**
      * Pair this player with the longest-waiting fitting opponent of the same
-     * board game and mode, if any. Returns the new game, or the live board
-     * game a pairing already gave them.
+     * board game and mode whose variant meets this one's, if any. Returns the
+     * new game, or the live board game a pairing already gave them.
      */
     public function pair(User $user): ?BoardGame
     {
@@ -210,6 +228,9 @@ final class BoardQueue
                 ->where('game', $entry->game)
                 ->where('mode', $entry->mode)
                 ->where('rated', $entry->rated)
+                // A variant asked for pairs with the same or with `random` (VariantChoice::meets()).
+                ->when(! VariantChoice::isOpen($entry->variant), fn ($query) => $query->where(fn ($query) => $query
+                    ->whereNull('variant')->orWhereIn('variant', [BoardGameDefinition::RANDOM_VARIANT, $entry->variant])))
                 ->orderBy('joined_at')
                 ->lockForUpdate()
                 ->with('user')
@@ -238,7 +259,7 @@ final class BoardQueue
                 }
 
                 try {
-                    return $this->games->start($entry->game, $white, $black, $entry->mode, ratedGate: $gate);
+                    return $this->games->start($entry->game, $white, $black, $entry->mode, ratedGate: $gate, variant: VariantChoice::meet($entry->variant, $candidate->variant));
                 } catch (BoardRuleViolation) {
                     // That player plays elsewhere by now: they stop searching here.
                     $candidate->delete();

@@ -5,6 +5,8 @@ namespace App\Livewire;
 use App\Enums\TournamentFormat;
 use App\Enums\TournamentResultsMode;
 use App\Enums\TournamentStatus;
+use App\Games\BoardGame;
+use App\Games\GameRegistry;
 use App\Models\Tournament;
 use App\Models\User;
 use App\Support\LeagueTime;
@@ -104,6 +106,12 @@ abstract class TournamentFormatChooser extends Component
      * tournament (user, 2026-10-11); the edit page fills the stored rule (null = replay).
      */
     public string $drawDecider = Tournament::DRAW_DECIDER_STANDING;
+
+    /**
+     * The block breaker of a Blockli Go tournament (VariantGame): one of the game's variants, or `random` for a draw per
+     * pairing; '' = the game's default, as a new tournament starts. The edit page fills the stored choice.
+     */
+    public string $boardVariant = '';
 
     /** Form property => tournament column of each deadline. */
     public const DEADLINE_FIELDS = [
@@ -725,6 +733,57 @@ abstract class TournamentFormatChooser extends Component
 
         // Replay is stored as null, as every tournament before the rule had it: an unchanged edit changes nothing.
         return ['draw_decider' => $this->drawDeciderApplies() && $this->drawDecider === Tournament::DRAW_DECIDER_STANDING ? Tournament::DRAW_DECIDER_STANDING : null];
+    }
+
+    /**
+     * The variants a tournament of the chosen game plays in, `random` (a draw per pairing) first, with their labels;
+     * none for a game without variants (every game but Blockli Go).
+     *
+     * @return array<string, string>
+     */
+    public function boardVariants(): array
+    {
+        $definition = app(GameRegistry::class)->find($this->profile()->game);
+        $variants = $definition instanceof BoardGame ? $definition->variants() : [];
+
+        return $variants === [] ? [] : [BoardGame::RANDOM_VARIANT => __('Random'), ...array_map(fn (string $label): string => __($label), $variants)];
+    }
+
+    /** The choice that applies: the one made, else the game's default (`random` unless the config names a variant). */
+    public function boardVariantChosen(): string
+    {
+        $variants = $this->boardVariants();
+
+        if (array_key_exists($this->boardVariant, $variants)) {
+            return $this->boardVariant;
+        }
+
+        $definition = app(GameRegistry::class)->find($this->profile()->game);
+
+        return $definition instanceof BoardGame ? (string) $definition->defaultVariant() : '';
+    }
+
+    /** Part of the rules players sign up under, as the drawn decider: it changes only while that may. */
+    public function useBoardVariant(string $choice): void
+    {
+        if (array_key_exists($choice, $this->boardVariants()) && $this->drawDeciderEditable()) {
+            $this->boardVariant = $choice;
+        }
+    }
+
+    /**
+     * The variant to store: for a game with variants the choice that applies (kept, so a later change of the league's
+     * default never changes a tournament's rules), null for every other game; on the edit page only while it may change.
+     *
+     * @return array{board_variant?: string|null}
+     */
+    protected function chosenBoardVariant(): array
+    {
+        if (! $this->drawDeciderEditable()) {
+            return [];
+        }
+
+        return ['board_variant' => $this->boardVariants() === [] ? null : $this->boardVariantChosen()];
     }
 
     /** The edit page fills the night pause from the stored tournament. */

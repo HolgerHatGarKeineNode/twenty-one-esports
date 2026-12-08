@@ -79,6 +79,8 @@
     $hasTeamMatch = array_key_exists($slug, app(GameRegistry::class)->teamMatchModes());
     $teamClan = $user?->clanMember?->clan;
     $teamHref = $teamClan !== null ? route('clans.show', $teamClan) : route('clans.index');
+    // A game with variants (Blockli Go's block breaker): the choice a search and an invite send, `random` first.
+    $variants = $this->variants;
 @endphp
 
 <section aria-labelledby="play-h" class="flex flex-col gap-2 lg:gap-3" data-test="play"
@@ -216,6 +218,21 @@
                     </p>
                 @endif
             </div>
+            @if ($variants !== [])
+                {{-- With or without the block breaker, or a draw (VariantChoice): the search and every invite from this page ask for it,
+                     set on the page only ($wire.variant) and sent with them. --}}
+                <div class="flex flex-col gap-1.5 border-t border-hairline px-1 pt-2" data-test="live-variants">
+                    <span id="live-variant-h" class="text-xs text-ink-2">{{ __('Variant') }}</span>
+                    <div role="radiogroup" aria-labelledby="live-variant-h" aria-describedby="live-variant-note" class="grid min-w-0 grid-cols-3 gap-1 rounded-md bg-ground p-1 shadow-ring">
+                        @foreach ($variants as $value => $label)
+                            <button type="button" role="radio" wire:key="live-variant-{{ $value }}" data-test="live-variant-{{ $value }}" x-on:click="$wire.variant = @js($value)"
+                                    aria-checked="{{ $this->variant === $value ? 'true' : 'false' }}" x-bind:aria-checked="($wire.variant === @js($value)).toString()"
+                                    class="min-h-11 min-w-0 cursor-pointer rounded-sm px-2 py-1 text-[13px] leading-tight text-ink aria-checked:bg-raised aria-checked:text-btc-hi aria-checked:shadow-[inset_0_-2px_0_var(--color-btc)]">{{ $label }}</button>
+                        @endforeach
+                    </div>
+                    <p id="live-variant-note" class="m-0 text-xs text-ink-2" data-test="live-variant-note">{{ __('For your search and your invites. Random pairs with any choice, with or without only with the same or random.') }}</p>
+                </div>
+            @endif
         </div>
     @endif
 
@@ -232,6 +249,9 @@
             <span class="text-center font-display text-lg font-bold">{{ $entry->rated ? __('Finding a rated opponent for :game …', ['game' => $name]) : __('Finding an opponent for :game …', ['game' => $name]) }}</span>
             <span class="block h-1 w-full max-w-[420px] overflow-hidden rounded-xs bg-raised"><span class="sweep block h-1 w-2/5 rounded-xs bg-btc"></span></span>
             <span class="text-[13px] leading-normal text-ink-2">{{ trans_choice(':count player searching right now.|:count players searching right now.', $searching) }}</span>
+            @if (($searchVariant = \App\Support\Board\VariantChoice::line($entry->game, $entry->variant)) !== null)
+                <span class="text-[13px] leading-normal text-ink-2" data-test="searching-variant">{{ $searchVariant }}</span>
+            @endif
             {{-- P57: the rated queue skips players who do not list each other; say so in counts (nobody is named: presence), and offer the fix. --}}
             @php($ratedQueue = $this->ratedQueue)
             @if ($entry->rated && $ratedQueue['others'] > 0 && $ratedQueue['mutual'] === 0)
@@ -257,7 +277,7 @@
         {{-- Waiting for the invited player's answer. --}}
         <div id="lobby-waiting" class="flex flex-col gap-3.5 rounded-[4px] bg-card p-5 shadow-ring-btc" data-test="lobby-invited">
             <span class="flex items-center gap-3"><span aria-hidden="true" class="block size-5 shrink-0 animate-spin rounded-full border-2 border-line border-t-btc motion-reduce:animate-none"></span><b class="min-w-0 text-base wrap-anywhere" data-test="waiting-name">{{ __('Waiting for :name', ['name' => $outgoing->invitee->displayName()]) }}</b></span>
-            <p class="m-0 text-[13px] text-ink-2">{{ $outgoing->mode === BoardGame::CORRESPONDENCE ? __('1 move a day · Casual · colours drawn at random') : __(':mode · Casual · colours drawn at random', ['mode' => \App\Support\GameNames::mode($outgoing->game, $outgoing->mode)]) }}</p>
+            <p class="m-0 text-[13px] text-ink-2">{{ $outgoing->mode === BoardGame::CORRESPONDENCE ? __('1 move a day · Casual · colours drawn at random') : __(':mode · Casual · colours drawn at random', ['mode' => \App\Support\GameNames::mode($outgoing->game, $outgoing->mode)]) }}@if (($outgoingVariant = \App\Support\Board\VariantChoice::line($outgoing->game, $outgoing->variant)) !== null)<span data-test="waiting-variant"> · {{ $outgoingVariant }}</span>@endif</p>
             <span class="flex gap-2.5">
                 <button type="button" wire:click="withdrawInvite" class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-[#5A2A2E] bg-transparent px-4 text-[13px] text-loss" data-test="withdraw-invite">{{ __('Withdraw') }}</button>
             </span>

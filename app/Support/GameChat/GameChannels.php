@@ -90,6 +90,8 @@ final class GameChannels
         // Go: ONE channel for its three sizes (owner, 2026-11-14), keyed by the group (Go::GROUP) and open while any
         // size is switched on (has()); a size finds it through its group (key()).
         Go::GROUP => 'Go',
+        // Blockli Go (DerCaddy, 2026-12-07), like the other board games only while switched on (has()).
+        'blockli-go' => 'Blockli Go',
     ];
 
     /** Games that exist only behind a switch: their channel is open only while the registry has them. */
