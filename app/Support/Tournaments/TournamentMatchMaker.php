@@ -11,6 +11,7 @@ use App\Enums\SeriesStatus;
 use App\Enums\TournamentFormat;
 use App\Enums\TournamentStatus;
 use App\Events\PongMatchStarted;
+use App\Games\BoardGame as BoardGameDefinition;
 use App\Games\GameRegistry;
 use App\Models\BoardGame;
 use App\Models\ChessGame;
@@ -28,6 +29,7 @@ use App\Models\TournamentStage;
 use App\Models\User;
 use App\Support\Board\BoardGameService;
 use App\Support\Board\BoardRuleViolation;
+use App\Support\Board\VariantGame;
 use App\Support\Chess\Broadcasts;
 use App\Support\Chess\ChessGameService;
 use App\Support\Chess\ChessRuleViolation;
@@ -457,7 +459,7 @@ final class TournamentMatchMaker
                     ChessGame::query()->where('tournament_match_id', $match->id)->count() + 1)
                 : $this->boards->start($slug, $white, $black, $tournament->mode, $match->id,
                     BoardGame::query()->where('tournament_match_id', $match->id)->count() + 1, TournamentDeadlines::checkinSeconds($tournament),
-                    $this->chessPin($tournament, $white, $black));
+                    $this->chessPin($tournament, $white, $black), variant: $this->variantFor($tournament, $match, $slug));
         } catch (ChessRuleViolation|BoardRuleViolation) {
             // Busy in another live game, or the game is switched off: the next run tries again.
             return null;
@@ -606,6 +608,32 @@ final class TournamentMatchMaker
         return $played;
     }
 
+    /**
+     * The variant a tournament game of a game with variants starts in (Blockli Go's block breaker): the tournament's
+     * (`board_variant`, else the game's default). A draw (`random`) is drawn once per pairing: every later game of the
+     * match (the second leg, a decider, a replay or restart) plays the variant its first game of that game was drawn,
+     * so both players play the same board with the colours swapped. Null for a game without variants.
+     */
+    private function variantFor(Tournament $tournament, TournamentMatch $match, string $slug): ?string
+    {
+        $definition = $this->games->find($slug);
+        $rules = $definition instanceof BoardGameDefinition ? $definition->rules() : null;
+
+        if (! $rules instanceof VariantGame) {
+            return null;
+        }
+
+        $choice = $tournament->board_variant ?? $definition->defaultVariant();
+
+        if ($choice !== BoardGameDefinition::RANDOM_VARIANT && array_key_exists((string) $choice, $rules->variants())) {
+            return $choice;
+        }
+
+        $first = BoardGame::query()->where('tournament_match_id', $match->id)->where('game', $slug)->oldest('id')->value('position');
+
+        return $first === null ? BoardGameDefinition::RANDOM_VARIANT : $rules->variantOf($rules->deserialize($first));
+    }
+
     private function startBoardGame(Tournament $tournament, TournamentMatch $match, TournamentParticipant $a, TournamentParticipant $b, ?User $acceptedBy = null): ?BoardGame
     {
         $first = User::query()->find($a->memberIds()[0] ?? 0);
@@ -639,7 +667,7 @@ final class TournamentMatchMaker
             // Rated as a tournament chess game is (P6): the frozen ladder still open and the trust gate passing at the pairing.
             $game = $this->boards->start($slug, $white, $black, $mode, $match->id,
                 BoardGame::query()->where('tournament_match_id', $match->id)->count() + 1, TournamentDeadlines::checkinSeconds($tournament),
-                $this->chessPin($tournament, $white, $black));
+                $this->chessPin($tournament, $white, $black), variant: $this->variantFor($tournament, $match, $slug));
         } catch (BoardRuleViolation) {
             // Busy in another live game, or the board game is switched off: the next run tries again.
             return null;

@@ -382,7 +382,7 @@ final class RulesPage
                 __('Two clans play one rated team match per :time. Friendlies are not limited.', ['time' => self::minutes((int) config('esports.team_matches.rated_pair_days', 7) * 1440)]),
                 __('From the lock until the end the named players cannot start any other game.'),
                 ...($blockli ? [__('Blockli team matches follow the same rules with a Blockli rapid lineup: the boards are ordered by Blockli rapid Elo, the challenging clan has the first move on boards 1 and 3, and in a rated team match every board is a rated solo game on the Blockli rapid ladder.')] : []),
-                ...($blockliGo ? [__('Blockli Go team matches follow the same rules with a Blockli Go rapid lineup: the boards are ordered by Blockli Go rapid Elo, the challenging clan has the first move on boards 1 and 3, and in a rated team match every board is a rated solo game on the Blockli Go rapid ladder. Whether a board has the block breaker follows the league\'s default, as in tournaments.')] : []),
+                ...($blockliGo ? [__('Blockli Go team matches follow the same rules with a Blockli Go rapid lineup: the boards are ordered by Blockli Go rapid Elo, the challenging clan has the first move on boards 1 and 3, and in a rated team match every board is a rated solo game on the Blockli Go rapid ladder. Whether a board has the block breaker follows the league\'s default.')] : []),
                 ...($go ? [__('Go team matches follow the same rules with one rapid lineup per board size, each board on that size\'s rapid clock (:clocks): the boards are ordered by that size\'s rapid Elo, the challenging clan has the first move, Black, on boards 1 and 3, and in a rated team match every board is a rated solo game on that size\'s rapid ladder.', ['clocks' => $goClocks])] : []),
             ],
             'links' => [[__('Clans'), route('clans.index')], [__('Matches'), route('matches.index', ['game' => 'team'])]],
@@ -648,18 +648,21 @@ final class RulesPage
     }
 
     /**
-     * Whether a game of a game with variants (Blockli Go's block breaker) has its variant: what the league's default
-     * says (BoardGame::defaultVariant()), and that a correspondence challenge chooses for itself.
+     * Whether a game of a game with variants (Blockli Go's block breaker) has its variant: a challenge, a search and an
+     * invite choose for themselves (VariantChoice: a search pairs only choices that meet), a tournament's organizer for
+     * all its games (a draw once per pairing), and where nobody chooses the league's default (BoardGame::defaultVariant()).
      */
     private static function variantRule(string $slug): string
     {
         $game = app(GameRegistry::class)->find($slug);
 
-        return match ($game instanceof BoardGame ? $game->defaultVariant() : null) {
-            'breaker' => __('With it, unless a correspondence challenge chooses'),
-            'plain' => __('Without it, unless a correspondence challenge chooses'),
-            default => __('Drawn for each game, unless a correspondence challenge chooses'),
-        };
+        return __('A challenge, a search or an invite chooses with, without or a draw; a search pairs only with one that chooses the same or a draw. A tournament\'s organizer chooses for all its games, a draw once per pairing. Where nobody chooses (team matches, invite links): :default.', [
+            'default' => match ($game instanceof BoardGame ? $game->defaultVariant() : null) {
+                'breaker' => __('with it'),
+                'plain' => __('without it'),
+                default => __('drawn for each game'),
+            },
+        ]);
     }
 
     /**

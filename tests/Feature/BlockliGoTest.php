@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\BoardGameStatus;
+use App\Games\Blockli;
 use App\Games\BlockliGo;
 use App\Games\GameRegistry;
 use App\Jobs\PublishNostrEvent;
@@ -8,10 +9,14 @@ use App\Jobs\SendNostrDm;
 use App\Jobs\SendWebPush;
 use App\Models\BoardChallenge;
 use App\Models\BoardGame;
+use App\Models\BoardInvite;
+use App\Models\BoardQueueEntry;
 use App\Models\User;
 use App\Support\Board\BlockliGoRules;
 use App\Support\Board\BoardChallenges;
 use App\Support\Board\BoardGameService;
+use App\Support\Board\BoardInvites;
+use App\Support\Board\BoardQueue;
 use App\Support\Board\BoardRuleViolation;
 use App\Support\Cards\PageCard;
 use App\Support\Pages\RulesPage;
@@ -36,8 +41,9 @@ use Tests\Support\BlockliOn;
 |
 | Blocks and territory on 7 x 7 (App\Support\Board\BlockliGoRules), played on the board game core like Blockli:
 | behind its own switch, blitz 5+3, rapid 10+5 (with clan team matches on 2 or 3 boards) and one move a day, two
-| legs a tournament pairing. The block breaker is a variant: a challenge chooses it or leaves it to a draw, every
-| other way to a game takes the config's default (`random`).
+| legs a tournament pairing. The block breaker is a variant: a challenge, a live search or invite and a tournament
+| choose it or leave it to a draw (a search pairs only choices that meet, a tournament draws once per pairing); a team
+| match and an invite link take the config's default (`random`).
 |
 */
 
@@ -192,6 +198,109 @@ test('the correspondence page offers the block breaker as a choice, preselected 
         ->assertHasErrors('variant');
 });
 
+test('the live queue pairs only block breaker choices that meet, and the game plays the one asked for', function () {
+    BlockliGoOn::play();
+    $queue = app(BoardQueue::class);
+    [$anna, $bert, $cleo, $dora] = User::factory()->count(4)->create()->all();
+
+    expect(blockliGoRefusal(fn () => $queue->join($anna, BlockliGo::SLUG, 'blitz', variant: 'both')))->toBe('variant')
+        ->and($queue->join($anna, BlockliGo::SLUG, 'blitz', variant: 'breaker'))->toBeNull()
+        // With and without never meet: both keep searching.
+        ->and($queue->join($bert, BlockliGo::SLUG, 'blitz', variant: 'plain'))->toBeNull()
+        ->and(BoardQueueEntry::query()->pluck('variant', 'user_id')->all())->toBe([$anna->id => 'breaker', $bert->id => 'plain']);
+
+    // Without meets without, though Anna waits longer; a draw meets the one left and plays what she asked for.
+    $plain = $queue->join($cleo, BlockliGo::SLUG, 'blitz', variant: 'plain');
+    $breaker = $queue->join($dora, BlockliGo::SLUG, 'blitz', variant: 'random');
+
+    expect([$plain->white_id, $plain->black_id])->toEqualCanonicalizing([$bert->id, $cleo->id])
+        ->and(explode(' ', $plain->position)[4])->toBe('-')
+        ->and([$breaker->white_id, $breaker->black_id])->toEqualCanonicalizing([$anna->id, $dora->id])
+        ->and(explode(' ', $breaker->position)[4])->toBe('11');
+
+    // No choice is the league's default: a search without one asks for it.
+    BlockliGoOn::play('plain');
+    $eric = User::factory()->create();
+    app(BoardQueue::class)->join($eric, BlockliGo::SLUG, 'rapid');
+
+    expect(BoardQueueEntry::query()->where('user_id', $eric->id)->value('variant'))->toBe('plain');
+});
+
+test('a live invite asks for the block breaker; a search pairs it only where the choices meet', function () {
+    BlockliGoOn::play();
+    $invites = app(BoardInvites::class);
+    [$anna, $bert, $cleo, $dora, $eric] = User::factory()->count(5)->create()->all();
+    collect([$bert, $cleo])->each(fn (User $user) => $user->forceFill(['looking_to_play' => BlockliGo::SLUG.'/blitz'])->save());
+
+    $invite = $invites->invite($anna, $bert, BlockliGo::SLUG, 'blitz', 'breaker');
+
+    expect($invite->variant)->toBe('breaker')
+        ->and($invites->accept($invite, $bert)->position)->toBe('b2,f6 f2,b6 w - 11');
+
+    // Cleo searches without: an invite with the block breaker stays an open invite, a draw starts her game without.
+    app(BoardQueue::class)->join($cleo, BlockliGo::SLUG, 'blitz', variant: 'plain');
+    $with = $invites->invite($dora, $cleo, BlockliGo::SLUG, 'blitz', 'breaker');
+
+    expect($with->board_game_id)->toBeNull()
+        ->and($with->isOpen())->toBeTrue();
+
+    $drawn = $invites->invite($eric, $cleo, BlockliGo::SLUG, 'blitz', 'random');
+
+    expect($drawn->boardGame->position)->toBe('b2,f6 f2,b6 w - -');
+});
+
+test('a search skips an open invite whose block breaker it does not want', function () {
+    BlockliGoOn::play();
+    [$anna, $bert] = User::factory()->count(2)->create()->all();
+    $bert->forceFill(['looking_to_play' => BlockliGo::SLUG.'/blitz'])->save();
+    $invite = app(BoardInvites::class)->invite($anna, $bert, BlockliGo::SLUG, 'blitz', 'breaker');
+
+    expect(app(BoardQueue::class)->join($bert, BlockliGo::SLUG, 'blitz', variant: 'plain'))->toBeNull()
+        ->and($invite->refresh()->isOpen())->toBeTrue();
+
+    // Searching again with a draw keeps the place in the queue and takes the invite.
+    expect(app(BoardQueue::class)->join($bert, BlockliGo::SLUG, 'blitz', variant: 'random')->position)->toBe('b2,f6 f2,b6 w - 11');
+});
+
+test('the lobby offers the block breaker for the search and the invites, preselected with the default, and the cards say which', function () {
+    BlockliGoOn::play();
+    [$anna, $bert] = User::factory()->count(2)->create()->all();
+    $bert->forceFill(['looking_to_play' => BlockliGo::SLUG.'/blitz'])->save();
+
+    Livewire::actingAs($anna)->test('pages::board.lobby', ['board' => BlockliGo::SLUG])
+        ->assertSet('variant', 'random')
+        ->assertSeeHtml('data-test="live-variants"')
+        ->assertSeeHtml('data-test="live-variant-breaker"')
+        ->set('variant', 'both')
+        ->call('findOpponent', false, 'blitz')
+        ->assertSet('error', 'Choose with or without the block breaker, or a draw.')
+        ->set('variant', 'breaker')
+        ->call('findOpponent', false, 'blitz')
+        ->assertSet('error', '')
+        ->assertSeeHtml('data-test="searching-variant"')
+        ->assertSee('With block breaker');
+
+    expect(BoardQueueEntry::query()->sole()->variant)->toBe('breaker');
+
+    Livewire::actingAs($anna)->test('pages::board.lobby', ['board' => BlockliGo::SLUG])
+        ->set('variant', 'plain')
+        ->call('invite', $bert->id, 'blitz')
+        ->assertSet('error', '')
+        ->assertSeeHtml('data-test="waiting-variant"');
+
+    expect(BoardInvite::query()->sole()->variant)->toBe('plain');
+
+    Livewire::actingAs($bert)->test('pages::board.lobby', ['board' => BlockliGo::SLUG])
+        ->assertSeeHtml('data-test="invite-variant"')
+        ->assertSee('Without block breaker');
+
+    // A game without variants has no such choice.
+    BlockliOn::play();
+    Livewire::actingAs($anna)->test('pages::board.lobby', ['board' => Blockli::SLUG])
+        ->assertSet('variant', '')
+        ->assertDontSeeHtml('data-test="live-variants"');
+});
+
 test('organizers can make Blockli Go tournaments in every mode', function () {
     BlockliGoOn::play();
 
@@ -269,16 +378,19 @@ test('the rules page explains Blockli Go with the numbers of its rules and the l
         ->assertSee('Each side has 4 pawns.')
         ->assertSee('up to 2 steps')
         ->assertSee('With the block breaker each side may once in the game break a block')
-        ->assertSee('Drawn for each game, unless a correspondence challenge chooses')
+        ->assertSee('A challenge, a search or an invite chooses with, without or a draw')
+        ->assertSee('a draw once per pairing')
+        ->assertSee('Where nobody chooses (team matches, invite links): drawn for each game.')
         ->assertSee('there are only 84 places for blocks');
 
     $this->withSession(['locale' => 'de'])->get(route('rules'))->assertOk()
         ->assertSee('Blöcke und Gebiete auf 7 × 7')
         ->assertSee('Jede Seite hat 4 Figuren.')
-        ->assertSee('Mit Block-Brecher darf jede Seite einmal in der Partie einen Block brechen');
+        ->assertSee('Mit Block-Brecher darf jede Seite einmal in der Partie einen Block brechen')
+        ->assertSee('Wo niemand wählt (Mannschaftskämpfe, Einladungslinks): für jede Partie ausgelost.');
 
     BlockliGoOn::play('plain');
-    $this->withSession(['locale' => 'en'])->get(route('rules'))->assertOk()->assertSee('Without it, unless a correspondence challenge chooses');
+    $this->withSession(['locale' => 'en'])->get(route('rules'))->assertOk()->assertSee('Where nobody chooses (team matches, invite links): without it.');
 });
 
 test('the stream draws a Blockli Go game: blocks as bars along one square, the last one outlined, territory tinted', function () {
