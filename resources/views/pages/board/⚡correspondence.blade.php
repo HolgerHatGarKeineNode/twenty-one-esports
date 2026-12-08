@@ -73,6 +73,9 @@ new #[Layout('layouts::app')] class extends Component {
 
     public string $color = 'random';
 
+    /** In a game with variants (Blockli Go's block breaker): one of them or `random`; empty for every other game. */
+    public string $variant = '';
+
     public bool $rated = false;
 
     public string $message = '';
@@ -91,6 +94,8 @@ new #[Layout('layouts::app')] class extends Component {
         abort_unless(app(GameRegistry::class)->isBoard($board) && app(GameRegistry::class)->mode($board, BoardGame::CORRESPONDENCE) !== null, 404);
 
         $this->slug = $board;
+        // The game's default (`random` unless the config names a variant) is preselected; the challenge may change it.
+        $this->variant = (string) app(GameRegistry::class)->find($board)?->defaultVariant();
         $this->linkedId = $this->opponent?->id;
         $this->preselectRated();
     }
@@ -150,6 +155,7 @@ new #[Layout('layouts::app')] class extends Component {
     {
         $this->validate([
             'color' => ['required', 'in:'.implode(',', BoardChallenges::COLORS)],
+            'variant' => $this->variants === [] ? ['nullable'] : ['required', 'in:'.implode(',', array_keys($this->variants))],
             'message' => ['nullable', 'string', 'max:140'],
         ]);
 
@@ -162,11 +168,24 @@ new #[Layout('layouts::app')] class extends Component {
         }
 
         $this->attempt(function (User $user) use ($opponent): void {
-            $challenge = app(BoardChallenges::class)->challenge($user, $opponent, $this->slug, $this->color, $this->rated, $this->message);
+            $challenge = app(BoardChallenges::class)->challenge($user, $opponent, $this->slug, $this->color, $this->rated, $this->message, $this->variant === '' ? null : $this->variant);
             $this->status = __('Challenge sent to :name. They have :hours h to accept.', ['name' => $challenge->challenged->displayName(), 'hours' => (int) config('esports.board_games.correspondence.challenge_hours')]);
             $this->reset('to', 'message', 'rated');
             unset($this->named, $this->opponent, $this->openWithOpponent, $this->toProblem, $this->players);
         });
+    }
+
+    /**
+     * The variants a challenge chooses from, `random` first, with their labels; none for a game without variants.
+     *
+     * @return array<string, string>
+     */
+    #[Computed]
+    public function variants(): array
+    {
+        $variants = app(GameRegistry::class)->find($this->slug)?->variants() ?? [];
+
+        return $variants === [] ? [] : [\App\Games\BoardGame::RANDOM_VARIANT => __('Random'), ...array_map(fn (string $label): string => __($label), $variants)];
     }
 
     public function accept(int $id): void
@@ -382,6 +401,8 @@ new #[Layout('layouts::app')] class extends Component {
     $opponent = $this->opponent;
     $hours = (int) config('esports.board_games.correspondence.challenge_hours');
     $colorLabel = ['random' => __('Random'), 'white' => GameNames::sides($slug)['w'], 'black' => GameNames::sides($slug)['b']];
+    // Blockli Go's block breaker (VariantGame): random, with or without; [] for every other game.
+    $variants = $this->variants;
     $nowMs = (int) now()->getTimestampMs();
     $rating = $me ? Ratings::forUser($me->id, $slug, BoardGame::CORRESPONDENCE, Rating::CASUAL) : null;
     $ratedRefusal = $this->ratedOffered ? $this->ratedRefusal : null;
@@ -462,6 +483,7 @@ new #[Layout('layouts::app')] class extends Component {
                                     <span class="flex min-w-0 flex-col gap-0.5">
                                         <b class="truncate text-[14px]">{{ __(':name challenges you', ['name' => $challenge->challenger->displayName()]) }}</b>
                                         <span class="rv-m">{{ __(':kind · you play :color · 1 move a day', ['kind' => $challenge->rated ? __(':season rated', ['season' => $seasonName]) : __('Casual'), 'color' => match ($challenge->color) { 'white' => GameNames::sides($slug)['b'], 'black' => GameNames::sides($slug)['w'], default => __('a random colour') }]) }}</span>
+                                        @if ($challenge->variant !== null && $variants !== [])<span class="rv-m" data-test="challenge-variant">{{ $variants[$challenge->variant] ?? $challenge->variant }}</span>@endif
                                         @if ($challenge->message)<span class="text-xs text-ink [overflow-wrap:anywhere]">“{{ $challenge->message }}”</span>@endif
                                     </span>
                                 </span>
@@ -499,7 +521,7 @@ new #[Layout('layouts::app')] class extends Component {
                         @endif
                         <div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
                             <button type="button" wire:click="send" @disabled($sendOff) data-test="send-challenge" class="rv-b h-12 max-w-full min-w-0 px-5 disabled:cursor-not-allowed disabled:opacity-50"><x-icon name="shield-check" :size="16" class="shrink-0" /><span class="truncate">{{ __('Challenge :name', ['name' => $opponent->displayName()]) }}</span></button>
-                            <span class="rv-m" data-test="challenge-summary">{{ $message === '' ? __('Colour: :color, without a message', ['color' => $colorLabel[$color] ?? $color]) : __('Colour: :color, with a message', ['color' => $colorLabel[$color] ?? $color]) }}</span>
+                            <span class="rv-m" data-test="challenge-summary">{{ $message === '' ? __('Colour: :color, without a message', ['color' => $colorLabel[$color] ?? $color]) : __('Colour: :color, with a message', ['color' => $colorLabel[$color] ?? $color]) }}@if ($variants !== []) · {{ $variants[$variant] ?? $variant }}@endif</span>
                         </div>
                     @else
                         <h2 id="corr-new-h" class="rv-h3">{{ __('Challenge a player') }}</h2>
@@ -561,6 +583,20 @@ new #[Layout('layouts::app')] class extends Component {
                                     @endforeach
                                 </div>
                             </div>
+
+                            {{-- A game with variants (Blockli Go's block breaker): chosen here, or left to a draw at the accept. --}}
+                            @if ($variants !== [])
+                                <div class="flex flex-col gap-2" data-test="challenge-variants">
+                                    <span id="corr-variant-h" class="text-xs text-ink-2">{{ __('Variant') }}</span>
+                                    <div role="radiogroup" aria-labelledby="corr-variant-h" class="grid grid-cols-3 gap-2 lg:max-w-[420px]">
+                                        @foreach ($variants as $value => $label)
+                                            <button type="button" role="radio" wire:key="v-{{ $value }}" wire:click="$set('variant', '{{ $value }}')" aria-checked="{{ $variant === $value ? 'true' : 'false' }}" data-test="variant-{{ $value }}"
+                                                    @class(['min-h-11 cursor-pointer rounded-md border bg-ground px-2 py-1 text-[13px] leading-tight text-ink', 'border-btc' => $variant === $value, 'border-line' => $variant !== $value])>{{ $label }}</button>
+                                        @endforeach
+                                    </div>
+                                    @error('variant')<p class="m-0 text-[13px] text-loss" role="alert">{{ $message }}</p>@enderror
+                                </div>
+                            @endif
 
                             {{-- Rated (P6/P8): only while the rated queue is offered; disabled with the reason while it is closed for this player.
                                  The card's line says what the pair decides; casual stays a choice here. --}}

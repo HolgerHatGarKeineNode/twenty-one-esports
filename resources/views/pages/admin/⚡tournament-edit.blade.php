@@ -163,6 +163,7 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
         $this->fillNightPause($tournament);
         $this->fillStartVote($tournament, $tournament->starts_at);
         $this->drawDecider = $tournament->decidesDrawByStanding() ? Tournament::DRAW_DECIDER_STANDING : Tournament::DRAW_DECIDER_REPLAY;
+        $this->boardVariant = (string) $tournament->board_variant;
     }
 
     /**
@@ -279,6 +280,7 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
             'starts_at' => LeagueTime::parse($this->startsAt, $tournament->starts_at),
             ...$this->chosenDeadlines(),
             ...$this->chosenDrawDecider(),
+            ...$this->chosenBoardVariant(),
         ];
         $changes = $this->startVoteChanges($tournament, $changes);
 

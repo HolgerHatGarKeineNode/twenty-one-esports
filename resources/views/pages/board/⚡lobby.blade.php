@@ -135,12 +135,42 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
     /** The mode of the ladder card (its chips: every mode of the game, the lobby mode first shown). */
     public string $ladderMode = '';
 
+    /**
+     * In a game with variants (Blockli Go's block breaker): what "Find
+     * opponent" and an invite ask for, one of the variants or `random`;
+     * empty for every other game. The page sets it without a request
+     * ($wire.variant), so it travels with the search or invite.
+     */
+    public string $variant = '';
+
     public function mount(string $board): void
     {
         abort_unless(app(GameRegistry::class)->isBoard($board), 404);
 
         $this->slug = $board;
         $this->ladderMode = $this->lobbyMode;
+        // The game's default (`random` unless the config names a variant) is preselected.
+        $this->variant = (string) app(GameRegistry::class)->find($board)?->defaultVariant();
+    }
+
+    /**
+     * The variants a search or an invite chooses from, `random` first, with their labels; none for a game without
+     * variants (as the correspondence page's challenge).
+     *
+     * @return array<string, string>
+     */
+    #[Computed]
+    public function variants(): array
+    {
+        $variants = app(GameRegistry::class)->find($this->slug)?->variants() ?? [];
+
+        return $variants === [] ? [] : [\App\Games\BoardGame::RANDOM_VARIANT => __('Random'), ...array_map(fn (string $label): string => __($label), $variants)];
+    }
+
+    /** The variant chosen, or null for a game without variants (BoardQueue and BoardInvites check it). */
+    private function variantChoice(): ?string
+    {
+        return $this->variants === [] || $this->variant === '' ? null : $this->variant;
     }
 
     /**
@@ -220,7 +250,7 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
                 throw new BoardRuleViolation('rated_not_open', $refusal);
             }
 
-            $this->goTo(app(BoardQueue::class)->join($user, $this->slug, $mode, rated: $rated));
+            $this->goTo(app(BoardQueue::class)->join($user, $this->slug, $mode, rated: $rated, variant: $this->variantChoice()));
         });
     }
 
@@ -474,7 +504,7 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
     /** An invite from "Online now" (or "Your follows here"), in the live mode the tiles opened, else the lobby mode. */
     public function invite(int $userId, ?string $mode = null): void
     {
-        $this->attempt(fn (User $user) => $this->goTo(app(BoardInvites::class)->invite($user, User::query()->findOrFail($userId), $this->slug, $this->liveMode($mode))->boardGame));
+        $this->attempt(fn (User $user) => $this->goTo(app(BoardInvites::class)->invite($user, User::query()->findOrFail($userId), $this->slug, $this->liveMode($mode), $this->variantChoice())->boardGame));
     }
 
     public function withdrawInvite(): void
@@ -784,6 +814,7 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
                 // A locked chess team match reserves its players the same way (plan "Schach Rapid und Clan").
                 'team_match_first' => __('Your clan match comes first.'),
                 'opponent_in_team_match' => $violation->getMessage(),
+                'variant' => __('Choose with or without the block breaker, or a draw.'),
                 default => __('That did not work, please try again.'),
             };
         }
@@ -842,7 +873,7 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
                         <x-player-link :user="$invite->inviter" class="shrink-0"><x-avatar :user="$invite->inviter" :size="40" class="rounded-[4px]" /></x-player-link>
                         <span class="flex min-w-0 flex-col gap-0.5">
                             <b class="truncate text-[15px]">{{ __(':name invites you', ['name' => $invite->inviter->displayName()]) }}</b>
-                            <span class="text-xs text-ink-2">{{ $invite->mode === BoardGame::CORRESPONDENCE ? __('1 move a day · Casual · colours drawn at random') : __(':mode · Casual · colours drawn at random', ['mode' => GameNames::mode($invite->game, $invite->mode)]) }}</span>
+                            <span class="text-xs text-ink-2">{{ $invite->mode === BoardGame::CORRESPONDENCE ? __('1 move a day · Casual · colours drawn at random') : __(':mode · Casual · colours drawn at random', ['mode' => GameNames::mode($invite->game, $invite->mode)]) }}@if (($inviteVariant = \App\Support\Board\VariantChoice::line($invite->game, $invite->variant)) !== null)<span data-test="invite-variant"> · {{ $inviteVariant }}</span>@endif</span>
                         </span>
                     </span>
                     <span class="grid grid-cols-2 gap-2 lg:flex">

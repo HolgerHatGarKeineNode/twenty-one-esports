@@ -39,6 +39,15 @@
  * intersection first and set by a second tap, a pass button that asks before
  * a player's first pass and before the pass that ends the game, and the count
  * as it stands beside the board.
+ *
+ * Blockli Go asks for the wall input (`input: 'walls'`): a tap counts as the
+ * nearest point it could mean (a target, the last point clicked, a pawn of
+ * the player's), so a block is set by tapping anywhere near its side, and a
+ * finished move is shown first and sent only on Confirm. Its blocks are bars
+ * of one square's length, and the squares each side has closed off are
+ * tinted (`zone`), with the count of each side's squares beside the board.
+ * A tap on a side with a block breaks it, where the game has the block
+ * breaker (`breakers`: the breaks each side has left, beside the board).
  */
 
 import { followRecord } from './boardRecord.js';
@@ -193,6 +202,11 @@ function stonesAfter(moves, index, startPieces, known) {
     return pieces;
 }
 
+// The squares a side has closed off (Blockli Go's `zone`): White's lighter than the board, Black's darker.
+const ZONE_FILL = { w: 'rgba(244, 244, 245, 0.2)', b: 'rgba(9, 9, 11, 0.5)' };
+
+const ORANGE = '#F7931A';
+
 export function formatClock(ms) {
     const total = Math.max(0, Math.ceil(ms / 1000));
 
@@ -228,11 +242,14 @@ function pieceRadius(points) {
 /**
  * Pieces drawn as bars instead of discs (Blockli): a block on the board spans two squares and the
  * groove between them; a handle is a short bar, a block in a tray a shorter one. `length` is
- * `board` for a full block, else a multiple of the piece radius.
+ * `board` for a full block, `pitch` for a wall along one square (Blockli Go: from crossing to crossing,
+ * so walls in a row join), else a multiple of the piece radius.
  */
 const BARS = {
     'block-h': { horizontal: true, length: 'board' },
     'block-v': { horizontal: false, length: 'board' },
+    'wall-h': { horizontal: true, length: 'pitch' },
+    'wall-v': { horizontal: false, length: 'pitch' },
     'handle-h': { horizontal: true, length: 2.2 },
     'handle-v': { horizontal: false, length: 2.2 },
     spare: { horizontal: false, length: 1.5 },
@@ -256,8 +273,11 @@ function geometryOf(layout) {
     const box = { left: Math.min(...cells.map((c) => c.x)), right: Math.max(...cells.map((c) => c.x + c.size)), top: Math.min(...cells.map((c) => c.y)), bottom: Math.max(...cells.map((c) => c.y + c.size)) };
     const inside = (at) => at.x >= box.left && at.x <= box.right && at.y >= box.top && at.y <= box.bottom;
     const middles = new Set(cells.map((c) => c.x + c.size / 2 + ',' + (c.y + c.size / 2)));
+    const columns = new Set(cells.map((c) => c.x + c.size / 2));
     const geometry = {
         inside,
+        // A point in a groove straight above or below a cell's middle lies between two rows: its wall runs across.
+        horizontal: (point) => columns.has(point.x),
         squareOf: new Map(layout.points.filter((p) => middles.has(p.x + ',' + p.y)).map((p) => [p.x + ',' + p.y, p.id])),
         crossings: layout.points.filter((p) => inside(p) && !middles.has(p.x + ',' + p.y)),
     };
@@ -268,15 +288,16 @@ function geometryOf(layout) {
 
 /**
  * How long and thick a block is: two cells and the groove between them long, a little thinner than
- * the groove. Read from the layout's cells, so the board still knows no game; null on a board whose
- * cells have no grooves between them (checkers), where no piece is a bar.
+ * the groove; `pitch` is one cell and one groove (a wall's length). Read from the layout's cells, so
+ * the board still knows no game; null on a board whose cells have no grooves between them
+ * (checkers), where no piece is a bar.
  */
 export function barSize(cells) {
     if (cells.length < 2) return null;
     const size = cells[0].size;
     const pitch = Math.min(...cells.map((cell) => Math.abs(cell.x - cells[0].x)).filter((dx) => dx > 0));
 
-    return Number.isFinite(pitch) && pitch > size ? { length: pitch + size, thickness: (pitch - size) * 0.8 } : null;
+    return Number.isFinite(pitch) && pitch > size ? { length: pitch + size, thickness: (pitch - size) * 0.8, pitch } : null;
 }
 
 function watchConnection(onChange) {
@@ -311,7 +332,8 @@ registerAlpine(() => {
         layout: config.layout,
         color: config.color,
         t: config.labels,
-        radius: pieceRadius(config.layout.points),
+        // A layout may set its pieces' radius (Blockli Go: its slots lie closer to the squares than its pieces are wide).
+        radius: config.layout.radius ?? pieceRadius(config.layout.points),
         bar: barSize(config.layout.cells),
         receivedAt: performance.now(),
         now: performance.now(),
@@ -335,6 +357,8 @@ registerAlpine(() => {
         // A phone's layout (below lg): the score stands under the board there, beside it from lg.
         phone: matchMedia('(width < 64rem)').matches,
         lastTap: null,
+        // The wall input (Blockli Go): the finished move shown, waiting for Confirm ({ move, path }).
+        proposal: null,
         pending: false,
         error: '',
         confirmResign: false,
@@ -375,6 +399,11 @@ registerAlpine(() => {
             }
             // A page that plays in the browser gets the board, to hand it the other side's moves (boardSources).
             this.source?.attach?.(this);
+
+            // The wall input (Blockli Go) reads where the finger really was, as the block input does.
+            if (this.layout.input === 'walls' && this.$refs.board) {
+                this.$refs.board.addEventListener('pointerup', (event) => (this.lastTap = { clientX: event.clientX, clientY: event.clientY, at: performance.now() }));
+            }
 
             // The block input (Blockli): a mouse shows the block it points at before the click sets it.
             if (this.layout.input === 'blocks' && this.$refs.board) {
@@ -592,9 +621,9 @@ registerAlpine(() => {
             return this.color !== null && this.state.status === 'active' && this.state.turn === this.color;
         },
 
-        /** Blockli's bar (or Go's) for a player of a running game: on a phone it is fixed above the chat sheet. */
+        /** Blockli's bar (or Go's, or Blockli Go's) for a player of a running game: on a phone it is fixed above the chat sheet. */
         get hasDock() {
-            return (this.layout.input === 'blocks' || this.layout.input === 'stones') && this.color !== null && this.state.status === 'active';
+            return (this.layout.input === 'blocks' || this.layout.input === 'stones' || this.layout.input === 'walls') && this.color !== null && this.state.status === 'active';
         },
 
         get canMove() {
@@ -634,6 +663,7 @@ registerAlpine(() => {
             const target = Math.max(0, Math.min(newest, index));
             this.viewIndex = target >= newest ? null : target;
             this.clicks = [];
+            this.proposal = null;
             this.render();
         },
 
@@ -644,6 +674,12 @@ registerAlpine(() => {
             if (this.$refs.board?.pieceBoard?.key(event)) return;
             // The tutorial has no way back from an earlier position on its page.
             if (this.layout.input === 'pieces' && this.source) return;
+            if (this.layout.input === 'walls' && event.key === 'Escape' && this.clicks.length > 0) {
+                event.preventDefault();
+                this.cancelWalls();
+
+                return;
+            }
             const steps = { ArrowLeft: this.shownPly - 1, ArrowRight: this.shownPly + 1, Home: 0, End: this.state.moves.length };
             if (!(event.key in steps)) return;
             event.preventDefault();
@@ -660,6 +696,8 @@ registerAlpine(() => {
             if (this.layout.input === 'blocks') return this.blockTargets;
             // Go: nearly every intersection is a move; the board marks none, it shows the stone where it would go.
             if (this.layout.input === 'stones' || !this.canMove) return [];
+            // The wall input: with a move shown, its last point confirms it.
+            if (this.layout.input === 'walls' && this.proposal) return [this.proposal.path[this.proposal.path.length - 1]];
             const next = new Set(candidates(this.state.legal, this.clicks).map((option) => option.path[this.clicks.length]));
             next.delete(undefined);
 
@@ -678,6 +716,12 @@ registerAlpine(() => {
             const shown = this.shownPly;
             const pieces = this.piecesAt(shown);
             const last = new Set((shown > 0 ? this.state.moves[shown - 1]?.path : null) ?? (this.viewIndex === null ? (this.state.lastMove?.path ?? []) : []));
+            const walls = this.layout.input === 'walls';
+            const cell = this.layout.cells[0]?.size ?? 0;
+            const geometry = walls ? geometryOf(this.layout) : null;
+            // The wall input: where the pawn chosen goes, if it moves (drawn there faintly, and faint where it stands).
+            const [from, to] = walls ? this.clicks : [];
+            const moved = walls && (this.proposal?.path.length === 1 ? this.proposal.path[0] : to !== undefined && to !== from ? to : null);
 
             this.layout.cells.forEach((cell) => svg.append(svgElement('rect', { x: cell.x, y: cell.y, width: cell.size, height: cell.size, fill: '#3F3F46' })));
             this.layout.lines.forEach(([x1, y1, x2, y2]) => svg.append(svgElement('line', { x1, y1, x2, y2, stroke: '#52525B', 'stroke-width': Math.max(2, r * 0.12), 'stroke-linecap': 'round' })));
@@ -699,23 +743,52 @@ registerAlpine(() => {
                 group.style.cursor = targets.has(point.id) || clicked ? 'pointer' : 'default';
                 // The whole disc around the point takes the click, not only the piece.
                 group.append(svgElement('circle', { cx: point.x, cy: point.y, r, fill: 'transparent' }));
-                if (last.has(point.id)) group.append(svgElement('circle', { cx: point.x, cy: point.y, r: r * 1.12, fill: 'rgba(247, 147, 26, 0.18)' }));
-                group.append(svgElement('circle', { cx: point.x, cy: point.y, r: Math.max(3, r * 0.14), fill: '#71717A' }));
+                // A square a side has closed off (`zone`): its cell tinted in that side's colour, under any piece.
+                const zone = piece && (piece.kind === 'zone' || piece.zone) ? piece.side : null;
+                if (zone && cell) group.append(svgElement('rect', { x: point.x - cell / 2, y: point.y - cell / 2, width: cell, height: cell, fill: ZONE_FILL[zone], 'data-zone': zone }));
                 const bar = piece && this.bar ? BARS[piece.kind] : null;
+                // The last wall is outlined instead of lit with a disc, which would spill into the squares beside it.
+                const lastWall = last.has(point.id) && bar?.length === 'pitch';
+                if (last.has(point.id) && !lastWall) group.append(svgElement('circle', { cx: point.x, cy: point.y, r: r * 1.12, fill: 'rgba(247, 147, 26, 0.18)' }));
+                if (!walls) group.append(svgElement('circle', { cx: point.x, cy: point.y, r: Math.max(3, r * 0.14), fill: '#71717A' }));
                 if (bar) {
-                    const full = bar.length === 'board';
-                    const long = full ? this.bar.length : r * bar.length;
+                    const full = bar.length === 'board' || bar.length === 'pitch';
+                    const long = bar.length === 'board' ? this.bar.length : bar.length === 'pitch' ? this.bar.pitch : r * bar.length;
                     const thick = full ? this.bar.thickness : this.bar.thickness * 0.8;
                     const [width, height] = bar.horizontal ? [long, thick] : [thick, long];
-                    group.append(svgElement('rect', { x: point.x - width / 2, y: point.y - height / 2, width, height, rx: thick / 2, fill: PIECE_FILL[piece.side], stroke: PIECE_STROKE[piece.side], 'stroke-width': Math.max(1.5, thick * 0.12) }));
-                } else if (piece) {
-                    group.append(svgElement('circle', { cx: point.x, cy: point.y, r: r * 0.92, fill: PIECE_FILL[piece.side], stroke: PIECE_STROKE[piece.side], 'stroke-width': Math.max(2, r * 0.08) }));
+                    group.append(svgElement('rect', { x: point.x - width / 2, y: point.y - height / 2, width, height, rx: thick / 2, fill: PIECE_FILL[piece.side], stroke: lastWall ? ORANGE : PIECE_STROKE[piece.side], 'stroke-width': lastWall ? Math.max(2.5, thick * 0.3) : Math.max(1.5, thick * 0.12) }));
+                } else if (piece && piece.kind !== 'zone') {
+                    const faded = walls && moved !== null && point.id === from;
+                    group.append(svgElement('circle', { cx: point.x, cy: point.y, r: r * 0.92, fill: PIECE_FILL[piece.side], stroke: PIECE_STROKE[piece.side], 'stroke-width': Math.max(2, r * 0.08), ...(faded ? { opacity: 0.4 } : {}) }));
                     if (piece.kind === 'king') group.append(svgElement('circle', { cx: point.x, cy: point.y, r: r * 0.45, fill: 'none', stroke: '#F7931A', 'stroke-width': Math.max(2, r * 0.1) }));
                 }
-                if (clicked) group.append(svgElement('circle', { cx: point.x, cy: point.y, r: r * 1.02, fill: 'none', stroke: '#F7931A', 'stroke-width': Math.max(3, r * 0.12) }));
-                if (targets.has(point.id) && !clicked) group.append(svgElement('circle', { cx: point.x, cy: point.y, r: Math.max(5, r * 0.26), fill: 'rgba(247, 147, 26, 0.75)' }));
+                // The wall input: the pawn shown where it goes, before the move is confirmed.
+                if (walls && point.id === moved && this.color) {
+                    group.append(svgElement('circle', { cx: point.x, cy: point.y, r: r * 0.92, fill: PIECE_FILL[this.color], stroke: ORANGE, 'stroke-width': Math.max(2, r * 0.1), opacity: 0.75, 'data-ghost': '1' }));
+                }
+                const slot = walls && !geometry.squareOf.has(point.x + ',' + point.y);
+                if (clicked && !slot) group.append(svgElement('circle', { cx: point.x, cy: point.y, r: r * 1.02, fill: 'none', stroke: '#F7931A', 'stroke-width': Math.max(3, r * 0.12) }));
+                if (targets.has(point.id) && slot && this.bar && !this.proposal) {
+                    // A side the wall may go on: a faint wall there. A side with a wall the block breaker may break: that
+                    // wall outlined with orange dashes.
+                    const [width, height] = geometry.horizontal(point) ? [this.bar.pitch, this.bar.thickness] : [this.bar.thickness, this.bar.pitch];
+                    if (bar) group.append(svgElement('rect', { x: point.x - width / 2, y: point.y - height / 2, width, height, rx: this.bar.thickness / 2, fill: 'none', stroke: ORANGE, 'stroke-width': Math.max(2, this.bar.thickness * 0.3), 'stroke-dasharray': this.bar.thickness * 0.7 + ' ' + this.bar.thickness * 0.45, 'data-break-target': '1' }));
+                    else group.append(svgElement('rect', { x: point.x - width / 2, y: point.y - height / 2, width, height, rx: this.bar.thickness / 2, fill: 'rgba(247, 147, 26, 0.45)', 'data-slot-target': '1' }));
+                } else if (targets.has(point.id) && !clicked && !slot) {
+                    group.append(svgElement('circle', { cx: point.x, cy: point.y, r: Math.max(5, r * 0.26), fill: 'rgba(247, 147, 26, 0.75)' }));
+                }
                 svg.append(group);
             });
+
+            // The wall input: the wall of the move shown, bright, over everything; a wall the move breaks dimmed and
+            // outlined with orange dashes instead.
+            const wallAt = walls && this.proposal && this.proposal.path.length > 1 && this.bar ? this.layout.points.find((point) => point.id === this.proposal.path[this.proposal.path.length - 1]) : null;
+            if (wallAt) {
+                const [width, height] = geometry.horizontal(wallAt) ? [this.bar.pitch, this.bar.thickness] : [this.bar.thickness, this.bar.pitch];
+                const box = { x: wallAt.x - width / 2, y: wallAt.y - height / 2, width, height, rx: this.bar.thickness / 2, 'pointer-events': 'none' };
+                if (this.proposalBreaks) svg.append(svgElement('rect', { ...box, fill: 'rgba(24, 24, 27, 0.8)', stroke: ORANGE, 'stroke-width': Math.max(2, this.bar.thickness * 0.3), 'stroke-dasharray': this.bar.thickness * 0.7 + ' ' + this.bar.thickness * 0.45, 'data-preview': 'break' }));
+                else svg.append(svgElement('rect', { ...box, fill: ORANGE, 'data-preview': 'wall' }));
+            }
 
             // The block input: the block shown at its crossing, orange if it may be set, red if not.
             if (this.layout.input === 'blocks') {
@@ -773,6 +846,7 @@ registerAlpine(() => {
         pick(event) {
             if (this.layout.input === 'blocks') return this.tapBlocks(event);
             if (this.layout.input === 'stones') return this.tapStones(event);
+            if (this.layout.input === 'walls') return this.tapWalls(event);
             const point = event.target.closest?.('[data-point]')?.dataset.point;
             if (point) this.click(point);
         },
@@ -789,6 +863,7 @@ registerAlpine(() => {
 
                 return;
             }
+            if (this.layout.input === 'walls') return this.clickWalls(point);
             this.click(point);
         },
 
@@ -826,6 +901,7 @@ registerAlpine(() => {
 
         async send(move) {
             this.clicks = [];
+            this.proposal = null;
             this.blockMode = false;
             this.preview = null;
             this.stone = null;
@@ -844,6 +920,128 @@ registerAlpine(() => {
                 this.pending = false;
                 this.render();
             }
+        },
+
+        /* ---- the wall input (Blockli Go) --------------------------------------------------------------- */
+        // A layout with `input: 'walls'` plays a move as pawn, target (the pawn again to stay) and the side
+        // of the target for the wall, along the paths of the legal moves as any board does. A tap counts as
+        // the nearest point it could mean within most of a square, so a wall's side is hit by tapping
+        // anywhere near it, also in the square beside it. A finished move is shown (the pawn where it goes,
+        // the wall in orange) and sent on Confirm, or on a second tap on its wall.
+
+        tapWalls(event) {
+            if (!this.canMove) return;
+            this.error = '';
+            const tap = this.lastTap && performance.now() - this.lastTap.at < 1000 ? this.lastTap : event;
+            this.lastTap = null;
+            const at = this.boardPoint(tap);
+            if (!at || !this.onBoard(at)) return;
+            const point = this.wallPointAt(at);
+            if (point) this.clickWalls(point);
+        },
+
+        /**
+         * The point a tap means: the nearest of the points it could mean (the targets, the last point
+         * clicked, the start of any move), within three quarters of a square; else the point under it.
+         */
+        wallPointAt(at) {
+            const under = this.squareAt(at) ?? this.nearestCrossing(at)?.id ?? null;
+            const meant = new Set([...this.targets, ...this.clicks.slice(-1), ...this.state.legal.map((option) => option.path[0])]);
+            const reach = (this.bar?.pitch ?? 0) * 0.75;
+            let nearest = null;
+            let distance = Infinity;
+            this.layout.points.forEach((point) => {
+                const d = Math.hypot(point.x - at.x, point.y - at.y);
+                if (meant.has(point.id) && d < distance) [nearest, distance] = [point.id, d];
+            });
+
+            return distance <= reach ? nearest : under;
+        },
+
+        clickWalls(point) {
+            if (!this.canMove) return;
+            this.error = '';
+
+            if (this.proposal) {
+                const path = this.proposal.path;
+                if (point === path[path.length - 1]) return this.send(this.proposal.move);
+                // Anything else takes the move shown back to the step before it.
+                this.proposal = null;
+                this.clicks = this.clicks.slice(0, -1);
+                if (point === this.clicks[this.clicks.length - 1]) return this.render();
+            }
+
+            const next = [...this.clicks, point];
+            const options = candidates(this.state.legal, next);
+
+            if (options.length > 0) {
+                this.clicks = next;
+                const complete = options.find((option) => option.path.length === next.length);
+                if (complete) this.proposal = { move: complete.move, path: complete.path };
+            } else if (point === this.clicks[this.clicks.length - 1]) {
+                // A second tap on the last point takes it back.
+                this.clicks = this.clicks.slice(0, -1);
+            } else {
+                // Not part of the move begun: start over from this point, if a move starts there.
+                const fresh = candidates(this.state.legal, [point]);
+                this.clicks = fresh.length > 0 ? [point] : [];
+                const complete = fresh.find((option) => option.path.length === 1);
+                if (complete) this.proposal = { move: complete.move, path: complete.path };
+            }
+            this.render();
+        },
+
+        confirmWalls() {
+            if (this.proposal && this.canMove) this.send(this.proposal.move);
+        },
+
+        cancelWalls() {
+            this.clicks = [];
+            this.proposal = null;
+            this.error = '';
+            this.render();
+        },
+
+        /** Whether the move shown breaks a wall (the block breaker): its slot holds one now. */
+        get proposalBreaks() {
+            const path = this.proposal?.path ?? [];
+
+            return path.length > 1 && BARS[this.piecesAt(this.shownPly)[path[path.length - 1]]?.kind]?.length === 'pitch';
+        },
+
+        /** What to tap next, for the player to move. */
+        get wallHint() {
+            if (!this.canMove) return '';
+            const words = this.t.walls;
+            if (this.proposal) return this.proposal.path.length === 1 ? words.confirmPlace : this.proposalBreaks ? words.confirmBreak : words.confirm;
+            if (this.clicks.length === 0) return this.state.legal.some((option) => option.path.length === 1) ? words.place : words.pawn;
+            if (this.clicks.length === 1) return words.target;
+            const pieces = this.piecesAt(this.shownPly);
+
+            return this.targets.some((id) => BARS[pieces[id]?.kind]?.length === 'pitch') ? words.sideOrBreak : words.side;
+        },
+
+        /**
+         * The block breaker (Blockli Go): the breaks each side has left, '' on other boards; a game without it says so.
+         * The variant never changes in a game, so the layout tells whether it has one; the state says how many are left.
+         */
+        get breakers() {
+            if (this.layout.input !== 'walls' || !('breakers' in this.layout)) return '';
+            const left = this.state.breakers ?? null;
+            if (left === null) return this.layout.breakers === null ? this.t.walls.noBreaker : '';
+
+            return this.t.walls.breakers.replace(':white', left.w).replace(':black', left.b);
+        },
+
+        /** The squares each side has closed off in the position shown (Blockli Go), '' on other boards. */
+        get territory() {
+            if (this.layout.input !== 'walls') return '';
+            const counts = { w: 0, b: 0 };
+            Object.values(this.piecesAt(this.shownPly)).forEach((piece) => {
+                if (piece.kind === 'zone' || piece.zone) counts[piece.side]++;
+            });
+
+            return this.t.territory.replace(':white', counts.w).replace(':black', counts.b);
         },
 
         /* ---- the block input (Blockli) ---------------------------------------------------------------- */
@@ -904,6 +1102,8 @@ registerAlpine(() => {
         /** The bar's line: whose move it is, and in set-a-block mode what to do (the hint, red where no block fits); a take-back for a moment. */
         get barLine() {
             if (this.layout.input === 'stones') return this.stoneLine;
+            // Blockli Go: what to tap next while it is the player's move, else whose move it is or what just happened.
+            if (this.layout.input === 'walls') return (this.noticeShown ? this.notice : '') || this.wallHint || this.statusLine;
 
             return this.settingBlock ? this.blockHint : this.noticeShown ? this.notice : this.statusLine;
         },
@@ -1856,7 +2056,7 @@ registerAlpine(() => {
             this.lastSyncAt = this.receivedAt;
             this.now = this.receivedAt;
             if (takenBack) [this.notice, this.noticeUntil] = [this.t.takeBack.notice.replace(':name', this.t.names[state.turn]), this.now + WARNING_MS];
-            if (changed) this.clicks = [];
+            if (changed) [this.clicks, this.proposal] = [[], null];
             if (moved) this.$refs.board?.pieceBoard?.changed();
             // The block input: a block shown is checked against the new legal moves; off the move none is shown.
             if (changed && this.layout.input === 'blocks') {

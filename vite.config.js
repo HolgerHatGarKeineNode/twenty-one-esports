@@ -18,6 +18,8 @@ export default defineConfig({
                 'resources/js/blockspace/practice.js',
                 // Go practice against bots: the board with the go engine and its worker (pages/board/⚡go-practice).
                 'resources/js/go/practice.js',
+                // Blockli Go practice against bots: the board with its engine and its worker (pages/board/⚡blockli-go-practice).
+                'resources/js/blockli-go/practice.js',
                 'resources/js/push.js',
                 'resources/js/matchRoom.js',
                 'resources/js/tournamentDesk.js',

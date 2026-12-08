@@ -67,7 +67,11 @@ interface BoardRules
      * a move is complete when its path is. A game whose view asks for the
      * block input (`input` = `blocks`, Blockli) differs: its board finds a
      * block by its crossing and direction, the path `[crossing, h|v]`, and
-     * a pawn move by the last point of its path.
+     * a pawn move by the last point of its path. So does a game that asks for
+     * the wall input (`input` = `walls`, Blockli Go): a move's path is its
+     * start square, its target square (the start again for a pawn that
+     * stays) and the slot of its block, and its board resolves taps by
+     * position.
      *
      * @return list<string>
      */
@@ -124,10 +128,16 @@ interface BoardRules
      * click), draws `stars` as dots and the pieces in the colour their `kind`
      * names (`black`, `white`), whatever their side; a move without a path
      * (a pass) is a button. `upright` keeps the board the same way round for
-     * both players (no turning for the second).
+     * both players (no turning for the second). `walls` (Blockli Go) takes a
+     * tap near a target as that target and shows the finished move, to be
+     * confirmed; `radius`, if set, is the radius of a piece's place instead of
+     * the one worked out from the points; a piece of kind `zone` is no piece:
+     * the board tints that point's cell in its side's colour, as it does under
+     * a piece with `zone` set; `breakers`, if the key is there, is the breaks
+     * each side has left (Blockli Go's block breaker), null in a game without.
      *
      * @param  TPosition  $position
-     * @return array{width: int, height: int, lines: list<array{0: int, 1: int, 2: int, 3: int}>, cells: list<array{x: int, y: int, size: int}>, points: list<array{id: string, x: int, y: int}>, pieces: array<string, array{side: 'w'|'b', kind: string}>, input?: 'blocks'|'pieces'|'stones', repetitions?: int, stars?: list<string>, upright?: bool}
+     * @return array{width: int, height: int, lines: list<array{0: int, 1: int, 2: int, 3: int}>, cells: list<array{x: int, y: int, size: int}>, points: list<array{id: string, x: int, y: int}>, pieces: array<string, array{side: 'w'|'b', kind: string, zone?: bool}>, input?: 'blocks'|'pieces'|'stones'|'walls', repetitions?: int, stars?: list<string>, upright?: bool, radius?: int, breakers?: array{w: int, b: int}|null}
      */
     public function view(mixed $position): array;
 }

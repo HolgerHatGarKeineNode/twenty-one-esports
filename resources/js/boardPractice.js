@@ -26,6 +26,7 @@
  *   boardExtras(game, status)   the game's own part of the board's state
  *   findTip(before, move, by), tipValues(found), adviceValues(advice)   the tips and their words
  *   request(type)               what the engine needs beside the position (optional), resultValues() (optional)
+ *   botStart()                  where a bot game starts, as `cfg.start` is given (optional: Blockli Go's block breaker)
  *
  * What the browser keeps (localStorage, this device only): the lessons done, the bots beaten, the last bot and who
  * starts, and whether tips show.
@@ -406,7 +407,13 @@ export function boardPractice(config, game, members) {
             this.stage = 'pick';
             this.save();
             const color = this.humanFirst ? 'w' : 'b';
-            this.setGame(this.cfg.start.position, this.cfg.start.view, { color, names: this.namesFor(color), idle: true });
+            const start = this.startOfBotGame;
+            this.setGame(start.position, start.view, { color, names: this.namesFor(color), idle: true });
+        },
+
+        /** Where a bot game starts: the game's start, or the one the game chooses (botStart(), Blockli Go's block breaker). */
+        get startOfBotGame() {
+            return this.botStart?.() ?? this.cfg.start;
         },
 
         namesFor(color) {
@@ -424,7 +431,8 @@ export function boardPractice(config, game, members) {
         play() {
             const color = this.humanFirst ? 'w' : 'b';
             this.stage = 'play';
-            this.setGame(this.cfg.start.position, this.cfg.start.view, { color, names: this.namesFor(color) });
+            const start = this.startOfBotGame;
+            this.setGame(start.position, start.view, { color, names: this.namesFor(color) });
             this.save();
             this.showBoard();
             if (color === 'b') this.botTurn();

@@ -32,4 +32,7 @@ Route::livewire('games/go/practice', 'pages::board.go-practice')->name('board.go
 // every other slug and while Blockli is off. Blockspace has its own lessons and bots, the game stays in the browser as
 // well.
 Route::livewire('games/blockspace/practice', 'pages::board.blockspace-practice')->name('board.blockspace-practice');
+// Blockli Go practice: seven lessons and three bots, with or without the block breaker, the game in the browser too. Before
+// Blockli's route, which would take `blockli-go` for a slug; the page answers 404 while Blockli Go is off.
+Route::livewire('games/blockli-go/practice', 'pages::board.blockli-go-practice')->name('board.blockli-go-practice');
 Route::livewire('games/{board}/practice', 'pages::board.practice')->where('board', '[a-z][a-z0-9-]*')->name('board.practice');

@@ -1,5 +1,6 @@
 {{--
-    A board game's practice page (pages/board/⚡practice for Blockli, ⚡go-practice for Go): the match view T2 of a game's
+    A board game's practice page (pages/board/⚡practice for Blockli, ⚡go-practice for Go, ⚡blockli-go-practice for
+    Blockli Go): the match view T2 of a game's
     page (pages/board/⚡show) with the practice panel in the middle column, one layout for both so they cannot drift
     apart. The lessons, the bots with the game against one, the tips and the moves are the same for every game
     (resources/js/boardPractice.js); the page gives what its game alone has:
@@ -8,7 +9,8 @@
     (App\Livewire\Concerns\JudgesPractice), `data` its Alpine component, `title` the page's heading, `first` the question
     who starts and `note` the line under "Play".
     Slots: the game's input bar and what stands with it (the default slot), `credit` beside the heading, `standing` how
-    the game against a bot stands, under the tips, `underBoard` what follows the board in its column.
+    the game against a bot stands, under the tips, `underBoard` what follows the board in its column, `pick` what else a
+    game chooses before "Play", under who starts.
 
     A board of stones (Go, `$stones`) brings the parts of its game's page instead of the plain ones here (design pass
     2026-11-14, pages/board/partials/go-practice-*, go-lesson-*): the lesson's head with its rail, the task and the
@@ -154,6 +156,8 @@
                                     <button type="button" class="h-11 cursor-pointer rounded-[4px] px-3 text-[13px]" :class="humanFirst ? 'text-ink-2' : 'bg-btc-press font-bold text-btc-hi'" :aria-pressed="(!humanFirst).toString()" x-on:click="setFirst(false)" x-text="cfg.bots[botId].name" data-test="first-bot"></button>
                                 </div>
                             </div>
+                            {{-- What else a game chooses before "Play" (Blockli Go: with or without the block breaker). --}}
+                            {{ $pick ?? '' }}
                             {{-- The primary action: below lg a bar fixed at the bottom (where the game's bar takes over once the game runs),
                                  so it is on the first screen at any height; from lg in the card. --}}
                             <div class="max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-20 max-lg:flex max-lg:border-t max-lg:border-line max-lg:bg-bar max-lg:px-4 max-lg:py-1.5 max-lg:shadow-[0_-16px_32px_rgba(10,10,11,.8)]" data-page-bar data-test="bot-play-bar">

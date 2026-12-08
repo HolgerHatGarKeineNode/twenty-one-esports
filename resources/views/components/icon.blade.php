@@ -92,6 +92,8 @@
         // Blockli: four squares and a block in the groove between them.
         'blockli' => '<rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="16" width="7" height="5" rx="1.5"></rect><rect x="14" y="16" width="7" height="5" rx="1.5"></rect><path d="M3 13h18" stroke-width="2.5"></path>',
         // Blockspace: stones that touch only at their corners.
+        // Blockli Go: the board, a block closing off its lower left, a pawn on each side of it.
+        'blockli-go' => '<rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M3 12h8v9" stroke-width="2.5"></path><circle cx="7" cy="16.5" r="1.6"></circle><circle cx="16" cy="8" r="1.6"></circle>',
         'blockspace' => '<rect x="3" y="13" width="8" height="8" rx="1.5"></rect><rect x="11" y="3" width="5" height="10" rx="1.5"></rect><rect x="16" y="13" width="5" height="5" rx="1.5"></rect>',
         // Go (DerCaddy, 2026-10-27): the grid with a black stone and a white one (an outline the lines stop at).
         'go' => '<path d="M3 8h18M8 3v18M3 16h9.8M19.2 16H21M16 3v9.8M16 19.2V21"></path><circle cx="8" cy="8" r="3.2" fill="currentColor"></circle><circle cx="16" cy="16" r="3.2"></circle>',

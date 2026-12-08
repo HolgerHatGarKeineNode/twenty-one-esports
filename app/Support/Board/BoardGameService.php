@@ -34,6 +34,7 @@ use App\Support\Tournaments\CupMatchNow;
 use App\Support\Tournaments\TournamentRunner;
 use Closure;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 /**
  * Every change to a live board game other than chess goes through here (plan
@@ -122,10 +123,15 @@ final class BoardGameService
      * the first move. It is rated only while the ladder its challenge pinned
      * is still open, and casual otherwise (fail closed).
      *
+     * A game with variants (VariantGame, Blockli Go's block breaker) starts in
+     * `$variant` (a challenge's choice), else in the game's default; `random`
+     * draws one (BoardGame::pickVariant()). Every other game ignores it.
+     *
      * @throws BoardRuleViolation for a game that is no switched-on board game,
-     *                            a mode without a clock, or a player already in a live game
+     *                            a mode without a clock, a variant the game does not have,
+     *                            or a player already in a live game
      */
-    public function start(string $slug, User $white, User $black, ?string $mode = null, ?int $tournamentMatchId = null, ?int $tournamentGame = null, ?int $firstMoveSeconds = null, ?GatePin $ratedGate = null, ?SeriesMatch $teamMatch = null, ?int $board = null): BoardGame
+    public function start(string $slug, User $white, User $black, ?string $mode = null, ?int $tournamentMatchId = null, ?int $tournamentGame = null, ?int $firstMoveSeconds = null, ?GatePin $ratedGate = null, ?SeriesMatch $teamMatch = null, ?int $board = null, ?string $variant = null): BoardGame
     {
         if ($white->is($black)) {
             throw new BoardRuleViolation('same_player');
@@ -137,8 +143,12 @@ final class BoardGameService
         [$initialMs, $incrementMs] = $this->timeControl($definition, $mode);
         $daily = $mode === BoardGame::CORRESPONDENCE;
         $rules = $definition->rules();
-        // A dealt game (Blockspace) starts from a deal of its own.
-        $start = $rules instanceof DealtGame ? $rules->deal($mode) : $rules->start();
+        // A dealt game (Blockspace) starts from a deal of its own, a game with variants (Blockli Go) in the one chosen or drawn.
+        $start = match (true) {
+            $rules instanceof DealtGame => $rules->deal($mode),
+            $rules instanceof VariantGame => $rules->startIn($this->variantFor($definition, $variant)),
+            default => $rules->start(),
+        };
         // A rated game is pinned to the ladder open when it starts (a tournament's frozen ladder), and
         // counts only while that ladder is still open (NIP rule 16): never on a later season's. No ladder, no rating.
         $ladder = $ratedGate === null ? null : ($tournamentMatchId === null
@@ -421,13 +431,32 @@ final class BoardGameService
     }
 
     /**
-     * The game's start position as text: every game's own for a dealt game, the rules' one for all others.
+     * The game's start position as text: every game's own for a dealt game, the start of its variant for a game with
+     * variants (the position keeps it), the rules' one for all others.
      *
      * @param  BoardRules<mixed>  $rules
      */
     public function startOf(BoardGame $game, BoardRules $rules): string
     {
-        return $rules->serialize($rules instanceof DealtGame ? $rules->startOf($rules->deserialize($game->position)) : $rules->start());
+        return $rules->serialize(match (true) {
+            $rules instanceof DealtGame => $rules->startOf($rules->deserialize($game->position)),
+            $rules instanceof VariantGame => $rules->startIn($rules->variantOf($rules->deserialize($game->position))),
+            default => $rules->start(),
+        });
+    }
+
+    /**
+     * The variant a new game of a game with variants starts in (BoardGame::pickVariant()).
+     *
+     * @throws BoardRuleViolation for a variant the game does not have
+     */
+    private function variantFor(BoardGameDefinition $definition, ?string $choice): string
+    {
+        try {
+            return (string) $definition->pickVariant($choice);
+        } catch (InvalidArgumentException $e) {
+            throw new BoardRuleViolation('variant', $e->getMessage());
+        }
     }
 
     /**
@@ -723,6 +752,8 @@ final class BoardGameService
             'standing' => $rules instanceof RaceStanding ? $rules->standing($position) : null,
             // What each side would have if the game were counted now (Go, DerCaddy 2026-10-27: play it out, then count).
             'count' => $count,
+            // The breaks each side has left (Blockli Go with the block breaker), null on every other board.
+            'breakers' => $view['breakers'] ?? null,
             'legal' => $stones !== null ? [] : array_map(fn (string $move): array => ['move' => $move, 'path' => $rules?->path($move) ?? []], $legal),
             'lastMove' => $lastMove,
         ];
@@ -749,7 +780,7 @@ final class BoardGameService
      * The board's fixed drawing (lines, cells, clickable points) of this
      * game, for the page; pushes carry only the pieces.
      *
-     * @return array{width: int, height: int, lines: list<array{0: int, 1: int, 2: int, 3: int}>, cells: list<array{x: int, y: int, size: int}>, points: list<array{id: string, x: int, y: int}>, input?: 'blocks'|'pieces'|'stones', repetitions?: int}|null
+     * @return array{width: int, height: int, lines: list<array{0: int, 1: int, 2: int, 3: int}>, cells: list<array{x: int, y: int, size: int}>, points: list<array{id: string, x: int, y: int}>, input?: 'blocks'|'pieces'|'stones'|'walls', repetitions?: int}|null
      */
     public function layout(BoardGame $game): ?array
     {

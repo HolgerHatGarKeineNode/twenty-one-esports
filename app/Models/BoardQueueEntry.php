@@ -19,10 +19,11 @@ use Illuminate\Support\Carbon;
  * @property string $mode
  * @property int $rating
  * @property bool $rated
+ * @property string|null $variant in a game with variants (Blockli Go's block breaker) the one asked for, or `random` (VariantChoice)
  * @property Carbon $joined_at
  * @property-read User $user
  */
-#[Fillable(['user_id', 'game', 'mode', 'rating', 'rated', 'joined_at'])]
+#[Fillable(['user_id', 'game', 'mode', 'rating', 'rated', 'variant', 'joined_at'])]
 class BoardQueueEntry extends Model
 {
     protected function casts(): array

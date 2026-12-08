@@ -169,6 +169,7 @@ new #[Title('New tournament')] #[Layout('layouts::app', ['section' => 'admin'])]
                     'created_by_id' => auth()->id(),
                     ...$this->chosenDeadlines(),
                     ...$this->chosenDrawDecider(),
+                    ...$this->chosenBoardVariant(),
                 ]);
 
                 // Checked on the draft as created (game, mode, place), as the edit page's TournamentEditor does.

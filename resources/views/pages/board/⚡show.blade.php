@@ -5,6 +5,7 @@ use App\Games\GameRegistry;
 use App\Models\BoardGame;
 use App\Models\ChatMute;
 use App\Models\User;
+use App\Support\Board\BlockliGoLabels;
 use App\Support\Board\BlockspacePractice;
 use App\Support\Board\BoardGameService;
 use App\Support\Board\BoardRuleViolation;
@@ -362,6 +363,8 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/bo
                     'keys' => __('Arrow keys move the block, R turns it, Enter sets it, Escape cancels.'),
                     'at' => __('Block at :crossing, :direction.'), 'horizontal' => __('horizontal'), 'vertical' => __('vertical'),
                     'enter' => __('Enter sets it, R turns it.')],
+                // The wall input (Blockli Go): what to tap next, the block breaker's breaks left, the squares closed off.
+                ...BlockliGoLabels::board(),
                 // Blockli: one time before the repetition draw (:count is that time).
                 'repetition' => __('The same position :count times. Once more and the game is drawn.'),
                 // The race standing (Blockli): :white and :black are `side` each, :lead is `lead` or `level`; the forms are for 1 and more.
@@ -630,6 +633,23 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/bo
                         <p class="sr-only" role="status" aria-live="polite" x-text="blockHint" data-test="block-hint"></p>
                     </x-board.input-bar>
                 </template>
+                {{-- Blockli Go's bar (the wall input): what to tap next, Cancel and Confirm, in the wrapper Blockli's and Go's bars share; right
+                     after the own move Take back stands in Cancel's place, as in Blockli's bar. --}}
+                <template x-if="layout.input === 'walls' && color && state.status === 'active'">
+                    <x-board.input-bar name="wall-input" status="wall-hint" :bottom="$chat ? 'max-lg:bottom-[72px]' : 'max-lg:bottom-0'" stacked
+                                       tone="['text-ink-2', barLine === statusLine ? 'lg:hidden' : '']">
+                        <div class="flex shrink-0 gap-2 lg:w-full">
+                            <button type="button" class="inline-flex h-11 grow cursor-pointer items-center justify-center rounded-md border border-edge px-3 text-[13px] whitespace-nowrap text-ink btn-s hover:text-ink disabled:cursor-default disabled:opacity-50"
+                                    x-show="!canTakeBack" x-bind:disabled="clicks.length === 0" x-on:click="cancelWalls()" aria-keyshortcuts="Escape" data-test="cancel-move">{{ __('Cancel') }}</button>
+                            <button type="button" class="inline-flex h-11 grow cursor-pointer items-center justify-center gap-2 rounded-md border border-btc bg-btc-press px-3 text-[13px] font-bold whitespace-nowrap text-btc-hi"
+                                    x-show="canTakeBack" x-cloak x-on:click="takeBack()" :aria-label="t.takeBack.left.replace(':seconds', takeBackLeft)" data-test="take-back">
+                                {{ __('Take back') }} <span class="min-w-[2ch] tabular-nums" x-text="takeBackLeft"></span>
+                            </button>
+                            <button type="button" class="inline-flex h-11 grow cursor-pointer items-center justify-center rounded-md bg-btc px-3 text-[13px] font-bold whitespace-nowrap text-on-btc btn-p hover:text-on-btc disabled:cursor-default disabled:opacity-50"
+                                    x-bind:disabled="!proposal || !canMove" x-on:click="confirmWalls()" data-test="confirm-move">{{ __('Confirm') }}</button>
+                        </div>
+                    </x-board.input-bar>
+                </template>
                 {{-- Go's bar (the stone input): Place, Pass, Take back, as Blockli's bar on a phone fixed above the chat sheet. --}}
                 @include('pages.board.partials.stone-input', ['bottom' => $chat ? 'max-lg:bottom-[72px]' : 'max-lg:bottom-0', 'quietIdle' => true])
                 @if ($boardGame->hasEnvelope())
@@ -648,6 +668,10 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/bo
                 <p class="m-0 rounded-[4px] border border-btc-ring bg-feature py-2 pr-3 pl-4 text-[13px] font-bold text-btc-hi shadow-[inset_3px_0_0_var(--color-btc)]" x-show="repetitionWarning" x-text="repetitionWarning" data-test="repetition-note"></p>
                 {{-- Who would be ahead in the race (Blockli): steps to the goal and blocks left a side (DerCaddy, 2026-10-09). --}}
                 <p class="m-0 text-[13px] text-ink-2" x-show="standingLine" x-text="standingLine" data-test="standing"></p>
+                {{-- Blockli Go: the squares each side has closed off in the position shown (its score once the game is over), and the
+                     block breaker's breaks left (or that the game has none). --}}
+                <p class="m-0 text-[13px] font-bold text-ink tabular-nums" x-show="territory" x-text="territory" data-test="territory"></p>
+                <p class="m-0 text-[13px] text-ink-2 tabular-nums" x-show="breakers" x-text="breakers" data-test="breakers"></p>
                 {{-- What each side would have if the game were counted now (Go), from lg; on a phone it stands under the board. Once the
                      game is over the result card holds it from lg (partials/result), and on a phone it follows that card. --}}
                 @if ($stones)
