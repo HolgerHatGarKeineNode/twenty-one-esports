@@ -247,9 +247,13 @@ printed examples.
 - **Game channel** `blockli-go`, named `Blockli Go` ([Game channels](#game-channels-rev-93)).
 - **Team matches** ([Blockli Go team matches](#blockli-go-team-matches-rev-931)): as Blockli's, with `blockli-go` for
   `blockli`.
-- **The block breaker is league data.** A game is played with or without it (a variant chosen in a correspondence
-  challenge, else the league's default, which may be a draw per game). The variant is part of the position on the
-  league server, as every board game's moves are; no event names it, and it changes nothing the protocol counts.
+- **The block breaker is league data.** A game is played with or without it, a variant: a correspondence challenge,
+  a live search and a live invite choose one or a draw (a search pairs only with a search whose choice meets its own:
+  the same, or a draw on either side), a tournament's organizer chooses for all its games (a draw once per pairing,
+  so both games of a pairing and its decider are played the same), and a team match or an invite link takes the
+  league's default, which may be a draw per game. The variant is part of the position on the league server, as every
+  board game's moves are; no event names it (the tournament's `31923` neither), and it changes nothing the protocol
+  counts.
 - **Not in the chain draft's defaults yet.** Blockli Go has no `weight` until a season's genesis or a parameter change
   gives it one; until then its games are rated but mine nothing.
 

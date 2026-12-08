@@ -145,3 +145,25 @@
         @endif
     </section>
 @endif
+
+{{-- A Blockli Go tournament: with or without the block breaker, or a draw per pairing (both games of a pairing the same). --}}
+@if (($boardVariants = $this->boardVariants()) !== [])
+    @php($variantEditable = $this->drawDeciderEditable())
+    <section aria-labelledby="board-variant-h" class="rv-sec" data-test="tournament-board-variant">
+        <span class="flex flex-col gap-1">
+            <h2 id="board-variant-h" class="rv-h3">{{ __('Block breaker') }}</h2>
+            <span class="max-w-[80ch] text-xs leading-normal text-ink-2">{{ __('With the block breaker each side may break one block once in the game instead of setting one.') }}</span>
+        </span>
+        @if ($variantEditable)
+            <x-ui.options class="sm:max-w-xl" method="useBoardVariant" :current="$this->boardVariantChosen()" labelledby="board-variant-h" test="board-variant" :options="[
+                [\App\Games\BoardGame::RANDOM_VARIANT, $boardVariants[\App\Games\BoardGame::RANDOM_VARIANT], __('Drawn per pairing: both games of a pairing are played the same way.')],
+                ...collect($boardVariants)->except(\App\Games\BoardGame::RANDOM_VARIANT)->map(fn (string $label, string $value): array => [$value, $label])->values()->all(),
+            ]" />
+        @else
+            <p class="m-0 text-[13px] text-ink" data-test="board-variant-locked">
+                <b>{{ $boardVariants[$this->boardVariantChosen()] ?? $this->boardVariantChosen() }}.</b>
+                <span class="text-ink-2">{{ __('Part of the rules players signed up under: it no longer changes.') }}</span>
+            </p>
+        @endif
+    </section>
+@endif

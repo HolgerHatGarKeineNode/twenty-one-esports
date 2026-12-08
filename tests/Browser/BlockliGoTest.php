@@ -1,6 +1,8 @@
 <?php
 
 use App\Enums\BoardGameStatus;
+use App\Games\BlockliGo;
+use App\Models\BoardQueueEntry;
 use App\Models\User;
 use App\Support\Board\BoardGameService;
 use Illuminate\Support\Facades\Http;
@@ -295,6 +297,34 @@ test('the block breaker: a tap on a side with a block shows the break, Confirm b
     // Black's side of the line is open again too: none of White's blocks is dashed for White any more (its break is spent).
     blockliGoCanMove($black);
     expect($black->evaluate('() => Alpine.$data(document.querySelector("[data-test=board-game]")).state.legal.some((o) => o.move.includes("x"))'))->toBeTrue();
+})->with([
+    'phone 390 (touch)' => [390, 844, true],
+    'desktop 1440 (mouse)' => [1440, 900, false],
+]);
+
+test('the lobby sends the block breaker chosen with the search; the searching card names it', function (int $width, int $height, bool $touch) {
+    $anna = User::factory()->create();
+    $page = blockliGoPage($anna, route('board.lobby', BlockliGo::SLUG), $width, $height, $touch);
+    BrowserWait::until($page, '() => !! document.querySelector("[data-test=live-variant-breaker]") && !! window.Livewire', 10_000);
+
+    // The league's default (a draw) is chosen; a tap changes it on the page alone, nothing is sent yet.
+    $checked = '() => [...document.querySelectorAll("[data-test=live-variants] [role=radio]")].filter((b) => b.getAttribute("aria-checked") === "true").map((b) => b.dataset.test)';
+    expect($page->evaluate($checked))->toBe(['live-variant-random']);
+    $page->locator('[data-test=live-variant-breaker]')->click();
+    expect($page->evaluate($checked))->toBe(['live-variant-breaker'])
+        ->and(BoardQueueEntry::query()->count())->toBe(0);
+
+    $page->locator('[data-test=play-blitz]')->click();
+    $page->locator('[data-test=find-opponent-button]')->click();
+    BrowserWait::until($page, '() => !! document.querySelector("[data-test=searching-variant]")', 10_000);
+
+    expect(BoardQueueEntry::query()->sole()->variant)->toBe('breaker')
+        ->and($page->locator('[data-test=searching-variant]')->innerText())->toBe('With block breaker');
+
+    [$scrollWidth, $clientWidth] = $page->evaluate(BrowserConsole::WIDTHS);
+    expect($scrollWidth)->toBeLessThanOrEqual($clientWidth)
+        ->and($page->evaluate('() => window.__errors'))->toBe([], 'console')
+        ->and($page->evaluate(BrowserConsole::BAD_RESPONSES))->toBe([], 'responses');
 })->with([
     'phone 390 (touch)' => [390, 844, true],
     'desktop 1440 (mouse)' => [1440, 900, false],

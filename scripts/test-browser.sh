@@ -249,7 +249,7 @@ npm run build
 # MiningWizardTest (season-1-wizard P4, 2026-12-06) joined it unprofiled too: one flow at one width, one page load at six widths.
 # AccountCheckTest (profile-standard-impersonation P3, 2026-11-21) joined the tenth shard beside ImpersonationHoldTest unprofiled: one admin page, two locales, two widths.
 # OpponentAcceptWarningTest (profile-standard-impersonation P4, 2026-11-21) joined the twelfth shard beside OpponentRequestsTest unprofiled: one page, two locales, two widths, two signed accepts.
-# BlockliGoTest (2026-12-07) joined the first shard beside GoTest unprofiled: three two-player games at two widths.
+# BlockliGoTest (2026-12-07) joined the first shard beside GoTest unprofiled: three two-player games and the lobby's block breaker choice at two widths.
 # BlockliGoPracticeTest (2026-12-07) joined the eleventh shard beside BlockliPracticeTest unprofiled: one practice flow at two widths, about 11 s.
 SHARD_FILES=(
     "tests/Browser/CasualLobbyCardTest.php tests/Browser/ClanMeetupMapTest.php tests/Browser/GameChannelTest.php tests/Browser/HyperSoundTest.php tests/Browser/InviteContextTest.php tests/Browser/LeagueWeeksAdminTest.php tests/Browser/RenderScopeTest.php tests/Browser/RouteSweepTest.php tests/Browser/TournamentGameBannerTest.php tests/Browser/GoTest.php tests/Browser/BlockliGoTest.php"

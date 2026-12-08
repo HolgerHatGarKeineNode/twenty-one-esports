@@ -19,6 +19,7 @@ use Illuminate\Support\Carbon;
  * @property int $invitee_id
  * @property string $game registry slug of the board game
  * @property string $mode
+ * @property string|null $variant in a game with variants (Blockli Go's block breaker) the one asked for, or `random` (VariantChoice)
  * @property BoardInviteStatus $status
  * @property int|null $board_game_id
  * @property int|null $tournament_match_id
@@ -30,7 +31,7 @@ use Illuminate\Support\Carbon;
  * @property-read BoardGame|null $boardGame
  * @property-read TournamentMatch|null $tournamentMatch
  */
-#[Fillable(['inviter_id', 'invitee_id', 'game', 'mode', 'status', 'board_game_id', 'tournament_match_id', 'expires_at'])]
+#[Fillable(['inviter_id', 'invitee_id', 'game', 'mode', 'variant', 'status', 'board_game_id', 'tournament_match_id', 'expires_at'])]
 class BoardInvite extends Model
 {
     protected function casts(): array

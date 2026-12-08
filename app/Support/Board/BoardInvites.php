@@ -43,6 +43,13 @@ use Illuminate\Support\Facades\DB;
  * match, no "Looking to play" needed, and accepting it starts the match's
  * tournament game (TournamentMatchMaker::startInvitedBoard()). Two players
  * who invite each other for it are paired at once.
+ *
+ * Variants (Blockli Go's block breaker): a live invite asks for one variant
+ * or `random`, as the inviter chose in the lobby, and its card says which.
+ * Accepting it plays that; an invite that pairs a search (the invitee was
+ * searching, or searches while holding it) needs the search's choice to
+ * meet it (VariantChoice) and plays the variant either of them asked for.
+ * A cup match's invite plays the tournament's (TournamentMatchMaker).
  */
 final class BoardInvites
 {
@@ -56,11 +63,13 @@ final class BoardInvites
 
     /**
      * Returns the invite; its `board_game_id` is set when the invitee was
-     * searching this board game and the game has already started.
+     * searching this board game and the game has already started. `variant`:
+     * in a game with variants the one asked for or `random` (null: the
+     * game's default); ignored for a game without.
      *
      * @throws BoardRuleViolation
      */
-    public function invite(User $inviter, User $invitee, string $slug, ?string $mode = null): BoardInvite
+    public function invite(User $inviter, User $invitee, string $slug, ?string $mode = null, ?string $variant = null): BoardInvite
     {
         if ($inviter->is($invitee)) {
             throw new BoardRuleViolation('invite_self');
@@ -79,6 +88,8 @@ final class BoardInvites
             throw new BoardRuleViolation('unknown_game');
         }
 
+        $variant = VariantChoice::of($definition, $variant);
+
         BoardQueue::assertFree($this->games, $inviter);
 
         // The casual lock (user, 2026-10-03): an open cup match in a running round comes first.
@@ -88,7 +99,7 @@ final class BoardInvites
 
         $previous = $this->outgoing($inviter);
 
-        $invite = DB::transaction(function () use ($inviter, $invitee, $slug, $mode, $previous): BoardInvite|string {
+        $invite = DB::transaction(function () use ($inviter, $invitee, $slug, $mode, $variant, $previous): BoardInvite|string {
             // Read fresh and locked, so a switch turned off a moment ago is seen.
             $looking = User::query()->whereKey($invitee->id)->lockForUpdate()->value('looking_to_play');
 
@@ -104,6 +115,7 @@ final class BoardInvites
                 'invitee_id' => $invitee->id,
                 'game' => $slug,
                 'mode' => $mode,
+                'variant' => $variant,
                 'status' => BoardInviteStatus::Pending,
                 'expires_at' => now()->addSeconds((int) config('esports.board_games.invite_seconds')),
             ]);
@@ -217,33 +229,48 @@ final class BoardInvites
      * a live game. An inviter who is playing cannot start this game any
      * more, so the invite is withdrawn (`opponent_playing`); an invitee who
      * is playing keeps it and may accept once free, while it is still open.
+     * `variant`: the invitee's own choice where a search accepts it
+     * (BoardQueue::join()), which must meet the invite's; null plays the
+     * invite's.
      *
      * @throws BoardRuleViolation
      */
-    public function accept(BoardInvite $invite, User $invitee): BoardGame
+    public function accept(BoardInvite $invite, User $invitee, ?string $variant = null): BoardGame
     {
-        return $this->answer($invite, $invitee, searchingOnly: false);
+        return $this->answer($invite, $invitee, searchingOnly: false, variant: $variant);
     }
 
     /**
      * Starts the invite's game. `searchingOnly`: only if the invitee is in
      * the queue of the invite's board game and mode (`not_searching`
-     * otherwise). A refusal is returned from the transaction rather than
-     * thrown, so a withdrawal made on the way still commits.
+     * otherwise), with a search whose variant meets the invite's. A refusal
+     * is returned from the transaction rather than thrown, so a withdrawal
+     * made on the way still commits.
      *
      * @throws BoardRuleViolation
      */
-    private function answer(BoardInvite $invite, User $invitee, bool $searchingOnly): BoardGame
+    private function answer(BoardInvite $invite, User $invitee, bool $searchingOnly, ?string $variant = null): BoardGame
     {
-        $result = DB::transaction(function () use ($invite, $invitee, $searchingOnly): BoardGame|string {
+        $result = DB::transaction(function () use ($invite, $invitee, $searchingOnly, $variant): BoardGame|string {
             $invite = BoardInvite::query()->lockForUpdate()->findOrFail($invite->id);
 
             if ($invite->invitee_id !== $invitee->id || ! $invite->isOpen()) {
                 return 'invite_closed';
             }
 
-            if ($searchingOnly && ! BoardQueueEntry::query()->where(['user_id' => $invitee->id, 'game' => $invite->game, 'mode' => $invite->mode])->lockForUpdate()->exists()) {
-                return 'not_searching';
+            if ($searchingOnly) {
+                $search = BoardQueueEntry::query()->where(['user_id' => $invitee->id, 'game' => $invite->game, 'mode' => $invite->mode])->lockForUpdate()->first();
+
+                if ($search === null) {
+                    return 'not_searching';
+                }
+
+                $variant = $search->variant;
+            }
+
+            // A search that pairs the invite asks for its own variant: another than the invite's leaves it open.
+            if (! VariantChoice::meets($invite->variant, $variant)) {
+                return 'variant';
             }
 
             try {
@@ -284,7 +311,7 @@ final class BoardInvites
                 }
             } else {
                 [$white, $black] = random_int(0, 1) === 0 ? [$invite->inviter, $invitee] : [$invitee, $invite->inviter];
-                $game = $this->games->start($invite->game, $white, $black, $invite->mode);
+                $game = $this->games->start($invite->game, $white, $black, $invite->mode, variant: VariantChoice::meet($invite->variant, $variant));
             }
 
             $invite->forceFill(['board_game_id' => $game->id])->save();
