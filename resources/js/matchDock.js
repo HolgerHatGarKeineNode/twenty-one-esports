@@ -72,7 +72,7 @@ export default function matchDock(config) {
         autoFolded: false,
         panelLeft: 0,
         pageBar: null,
-        // The row of a page bar the tab sits in (`data-dock-row`): its bottom and height in px, or null.
+        // The row of a page bar the tab sits in (`data-dock-row`): its bottom (before the lift above the tab bar) and height in px, or null.
         row: null,
         keyboard: false,
         chatOpen: false,
@@ -267,7 +267,10 @@ export default function matchDock(config) {
             this.pageBar = top === null ? null : Math.max(0, Math.round(window.innerHeight - top));
             const bar = [...document.querySelectorAll('[data-dock-row]')].find((el) => el.getBoundingClientRect().height > 0);
             const row = bar?.getBoundingClientRect();
-            this.row = row ? { bottom: Math.max(0, Math.round(window.innerHeight - row.bottom)), height: Math.round(row.height) } : null;
+            // The row's place without the lift above the tab bar: the tab has the same `translate` and slides with its bar (focus
+            // mode, revamp-league.css), so a measure in mid-slide reads the same place. Both rects move together, the offset stays.
+            const owner = bar?.closest('[data-page-bar]') ?? bar;
+            this.row = row ? { bottom: Math.round((parseFloat(getComputedStyle(owner).bottom) || 0) + owner.getBoundingClientRect().bottom - row.bottom), height: Math.round(row.height) } : null;
             // Whether the chat sheet is open, from its bar: a refresh of the dock runs init() anew, and the event is gone by then.
             if (bar) this.chatOpen = bar.getAttribute('aria-expanded') === 'true';
             this.reserveRow();

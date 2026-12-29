@@ -521,22 +521,30 @@
 
 /*
  * Focus mode on a phone's game page (resources/js/focusMode.js): the tab bar slides away while the player plays, and
- * the page's own bottom bars (chat sheet, Blockli's bar: [data-page-bar]) sink with it; a 24 px strip at the bottom
+ * the page's own bottom bars (chat sheet, Blockli's bar: [data-page-bar]) sink with it, and so does the match dock's tab
+ * in the chat bar's row ([data-dock-row-tab], a button of its own beside it); a 24 px strip at the bottom
  * edge brings it back on a tap. The body keeps its room for the bar, so the document's height and everything on it
  * stay put (no layout shift; BlitzGameTest measures the document height through 70 moves). The board takes the
  * height in boardGame.js fitBoard. 200 ms, ease-out (R17).
  */
 @media (width < 64rem) {
     [data-test="tab-bar"],
-    [data-page-bar] {
+    [data-page-bar],
+    [data-dock-row-tab] {
         transition: translate 200ms ease-out;
+    }
+
+    /* The bars meet on one edge, and on many phones that edge falls between two device pixels: the page shone through as a
+       hairline (BitcoinCaddy, 2026-12-29). The tab bar's ground reaches 1 px up under the bar that stands on it. */
+    [data-test="tab-bar"] {
+        box-shadow: 0 -1px 0 var(--color-bar);
     }
 
     :root.is-focus [data-test="tab-bar"] {
         translate: 0 100%;
     }
 
-    :root.is-focus [data-page-bar] {
+    :root.is-focus :is([data-page-bar], [data-dock-row-tab]) {
         translate: 0 0;
     }
 
@@ -572,7 +580,8 @@
 
 @media (prefers-reduced-motion: reduce) {
     [data-test="tab-bar"],
-    [data-page-bar] {
+    [data-page-bar],
+    [data-dock-row-tab] {
         transition: none;
     }
 }

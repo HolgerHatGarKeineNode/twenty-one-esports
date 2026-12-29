@@ -401,8 +401,8 @@
         cursor: pointer;
     }
 
-    /* The action dock's bar waits while a game is on the screen. */
-    :root.bsp-playing [data-test='dock-mobile-bar'] { display: none; }
+    /* The action dock's bar waits while a game is on the screen, and so does its tab beside the chat's handle, which goes too. */
+    :root.bsp-playing :is([data-test='dock-mobile-bar'], [data-dock-row-tab]) { display: none; }
 
     /* The chat's handle gives its height to the block, the dock's button opens it. */
     :root.bsp-playing section[data-page-bar]:has([data-test='chat-sheet-toggle'][aria-expanded='false']) { translate: 0 100%; }

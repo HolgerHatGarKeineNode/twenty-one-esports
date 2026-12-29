@@ -5,6 +5,7 @@ use App\Models\User;
 use App\Support\Board\BoardGameService;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
+use Pest\Browser\Playwright\Client;
 use Pest\Browser\Playwright\Page;
 use Pest\Browser\Support\ComputeUrl;
 use Tests\Support\BlockliOn;
@@ -346,6 +347,91 @@ test('on a short desktop window the board keeps a playable size and is whole whe
 })->with([
     'DerCaddy\'s laptop at 150 %' => [1250, 555, 350],
     'a 1366 x 768 laptop' => [1366, 650, 380],
+]);
+
+test('the dock\'s tab slides with the chat bar and the tab bar, and no gap opens between them', function (float $scale) {
+    // BitcoinCaddy, 2026-12-29 (video of an Android phone): the tab bar and the chat bar slid away on a scroll, "4 wartet"
+    // stayed behind and jumped after them, and the page showed through a hairline between the chat bar and the tab bar.
+    [$anna, $bert, $carl] = User::factory()->count(3)->create();
+    $service = app(BoardGameService::class);
+    $game = BlockliOn::setUp($service->start('blockli', $anna, $bert), 'e7 e3 10 10 w - 0');
+    $service->start('blockli', $anna, $carl);
+    $page = visit(BrowserLogin::url($anna), ['deviceScaleFactor' => $scale])->on()->mobile()->page();
+    $page->context()->addInitScript(BrowserConsole::COLLECTOR);
+    $page->setViewportSize(390, 844);
+    $page->goto(ComputeUrl::from(route('board.show', $game, false)));
+    BrowserWait::until($page, '() => document.documentElement.dataset.focus === "shown" && !!document.querySelector("[data-test=dock-row-tab]")?.checkVisibility()', 10_000);
+
+    // Every frame of a slide away and back: how far the tab is off the chat bar's row, and the room between that row and
+    // the tab bar. A resize in mid-slide (the address bar, the dock's own timer) measures anew and must not move the tab.
+    $slides = $page->evaluate(<<<'JS'
+        async () => {
+            const box = (sel) => document.querySelector(sel).getBoundingClientRect();
+            const run = async (y) => {
+                const seen = { frames: 0, off: 0, gap: 0, moved: 0 };
+                const start = box('[data-test=chat-sheet-toggle]').top;
+                const read = () => {
+                    const [tab, chat, bar] = [box('[data-test=dock-row-tab]'), box('[data-test=chat-sheet-toggle]'), box('[data-test=tab-bar]')];
+                    seen.frames++;
+                    seen.off = Math.max(seen.off, Math.abs(tab.top - chat.top), Math.abs(tab.bottom - chat.bottom));
+                    seen.gap = Math.max(seen.gap, bar.top - chat.bottom);
+                    seen.moved = Math.max(seen.moved, Math.abs(chat.top - start));
+                };
+                const settled = new Promise((resolve) => addEventListener('focus-mode', resolve, { once: true }));
+                let done = false;
+                settled.then(() => { done = true; });
+                scrollTo(0, y);
+                for (let frame = 0; !done; frame++) {
+                    await new Promise(requestAnimationFrame);
+                    if (frame === 5) dispatchEvent(new Event('resize'));
+                    read();
+                }
+                read();
+                return seen;
+            };
+            return { rest: box('[data-test=tab-bar]').top - box('[data-test=chat-sheet-toggle]').bottom, away: await run(120), back: await run(60) };
+        }
+        JS);
+    fwrite(STDERR, PHP_EOL."slides at {$scale}x ".json_encode($slides).PHP_EOL);
+
+    foreach (['away', 'back'] as $way) {
+        expect($slides[$way]['frames'])->toBeGreaterThan(5)
+            ->and($slides[$way]['moved'])->toBeGreaterThan(60, 'the bars slid')
+            ->and($slides[$way]['off'])->toBeLessThan(0.5, "{$way}: the tab stays in the chat bar's row")
+            ->and($slides[$way]['gap'])->toBeLessThan(0.05, "{$way}: the chat bar ends on the tab bar");
+    }
+
+    // The rects meet, the pixels need not: with a red page behind the bars, the column at the right edge shows whether any
+    // of it comes through between the chat bar and the tab bar.
+    $page->evaluate('() => { const red = document.createElement("div"); red.style.cssText = "position:fixed;inset:0;background:#f00;z-index:39"; document.body.append(red); scrollTo(0, 0); }');
+    BrowserWait::until($page, '() => document.documentElement.dataset.focus === "shown" && document.getAnimations().every((a) => a.playState !== "running")', 5_000);
+    // In device pixels (Pest's own screenshot() scales to CSS pixels and blends the hairline away), at several heights:
+    // whether the shared edge falls between two device pixels depends on the height of the window too.
+    $guid = (new ReflectionProperty($page, 'guid'))->getValue($page);
+    $reds = [];
+
+    foreach ([844, 751, 753, 755] as $height) {
+        $page->setViewportSize(390, $height);
+        $page->evaluate('() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+        $seam = $page->evaluate('() => document.querySelector("[data-test=tab-bar]").getBoundingClientRect().top');
+        $png = null;
+
+        foreach (Client::instance()->execute($guid, 'screenshot', ['type' => 'png', 'fullPage' => false, 'caret' => 'hide', 'animations' => 'allow', 'scale' => 'device']) as $message) {
+            $png = $message['result']['binary'] ?? $png;
+        }
+
+        $image = imagecreatefromstring(base64_decode((string) $png));
+        $reds[$height] = max(array_map(fn (int $y): int => imagecolorat($image, imagesx($image) - 10, $y) >> 16 & 0xFF, range((int) (($seam - 20) * $scale), (int) (($seam + 20) * $scale))));
+    }
+
+    fwrite(STDERR, PHP_EOL."seam at {$scale}x ".json_encode($reds).PHP_EOL);
+
+    expect(max($reds))->toBeLessThan(0x20, 'nothing but the hairline (#1E1E22): nothing of the page shows between the chat bar and the tab bar')
+        ->and($slides['rest'])->toBeLessThan(0.05, 'no gap at rest')
+        ->and($page->evaluate('() => window.__errors'))->toBe([]);
+})->with([
+    'whole pixels' => [2.0],
+    'an Android phone\'s 2.8125' => [2.8125],
 ]);
 
 test('on a desktop board page the match dock sits in the title row, not over the chat\'s input', function () {
