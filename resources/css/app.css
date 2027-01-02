@@ -2440,7 +2440,9 @@
         padding-bottom: calc(var(--tabbar-h) + 4.5rem);
     }
 
-    [data-page-bar] {
+    /* The match dock's tab in the chat bar's row is lifted as that bar is, so the two always move as one. */
+    [data-page-bar],
+    [data-dock-row-tab] {
         translate: 0 calc(-1 * var(--tabbar-h));
     }
 }
